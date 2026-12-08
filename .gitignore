@@ -1,0 +1,36 @@
+# ---- Environments ----
+.pixi/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# ---- Data (never commit; see scripts/download_data.sh) ----
+data/
+outputs/
+
+# ---- Large / generated benchmark outputs ----
+# Keep small append-only CSVs and validation results under version control,
+# but exclude heavy artefacts and raw monitor dumps that can exceed 50 MB.
+results/geobench/*.html
+results/geobench/*.json
+results/figures/*.png
+results/samples/
+*.parquet
+*.arrow
+*.fgb
+*.gpkg
+
+# ---- OS / editor cruft ----
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Internal execution brief (kept local, not published) ----
+CLAUDE.md

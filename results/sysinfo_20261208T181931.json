@@ -1,0 +1,41 @@
+{
+  "timestamp_utc": "2026-12-08T15:19:31.810360+00:00",
+  "hardware": {
+    "lscpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  8\nOn-line CPU(s) list:                     0-7\nVendor ID:                               GenuineIntel\nModel name:                              11th Gen Intel(R) Core(TM) i7-1195G7 @ 2.90GHz\nCPU family:                              6\nModel:                                   140\nThread(s) per core:                      2\nCore(s) per socket:                      4\nSocket(s):                               1\nStepping:                                2\nBogoMIPS:                                5836.79\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves vnmi avx512vbmi umip avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid movdiri movdir64b fsrm avx512_vp2intersect md_clear ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               192 KiB (4 instances)\nL1i cache:                               128 KiB (4 instances)\nL2 cache:                                5 MiB (4 instances)\nL3 cache:                                12 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-7\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Mitigation; Aligned branch/return thunks\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; Enhanced IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI SW loop, KVM SW loop\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected",
+    "nproc": "8",
+    "free_h": "total        used        free      shared  buff/cache   available\nMem:            11Gi       1.6Gi       8.7Gi       4.1Mi       1.6Gi        10Gi\nSwap:           48Gi          0B        48Gi",
+    "meminfo": "MemTotal:       12250780 kB\nMemFree:         9088132 kB\nMemAvailable:   10597116 kB\nBuffers:           22804 kB\nCached:          1622408 kB\nSwapCached:            0 kB\nActive:           343768 kB\nInactive:        2398424 kB\nActive(anon):       3224 kB\nInactive(anon):  1097968 kB\nActive(file):     340544 kB\nInactive(file):  1300456 kB\nUnevictable:           0 kB\nMlocked:               0 kB\nSwapTotal:      50331648 kB\nSwapFree:       50331648 kB\nDirty:                48 kB\nWriteback:             0 kB\nAnonPages:       1097124 kB\nMapped:           306376 kB\nShmem:              4196 kB\nKReclaimable:      54628 kB\nSlab:             114132 kB\nSReclaimable:      54628 kB\nSUnreclaim:        59504 kB\nKernelStack:        5072 kB\nPageTables:        22912 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:    56457036 kB\nCommitted_AS:    2113164 kB\nVmallocTotal:   34359738367 kB\nVmallocUsed:       67288 kB\nVmallocChunk:          0 kB\nPercpu:             3200 kB\nHardwareCorrupted:     0 kB\nAnonHugePages:         0 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:      2048 kB\nFilePmdMapped:         0 kB\nBalloon:               0 kB\nHugePages_Total:       0\nHugePages_Free:        0\nHugePages_Rsvd:        0\nHugePages_Surp:        0\nHugepagesize:       2048 kB\nHugetlb:               0 kB\nDirectMap4k:       62464 kB\nDirectMap2M:     5179392 kB\nDirectMap1G:    16777216 kB",
+    "swaps": "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/dev/sdc                                partition\t50331648\t0\t\t-2"
+  },
+  "os": {
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "system": "Linux",
+    "release": "6.18.58.1-microsoft-standard-WSL2",
+    "version": "#1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026",
+    "machine": "x86_64",
+    "python_version": "3.12.3",
+    "python_implementation": "CPython",
+    "os_release": "PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.1 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL=\"https://www.ubuntu.com/\"\nSUPPORT_URL=\"https://help.ubuntu.com/\"\nBUG_REPORT_URL=\"https://bugs.launchpad.net/ubuntu/\"\nPRIVACY_POLICY_URL=\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo",
+    "kernel": "Linux Val-Onyando 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux"
+  },
+  "git": {
+    "commit": "HEAD",
+    "branch": "HEAD",
+    "status": "?? .gitignore\n?? CLAUDE.md\n?? pixi.toml\n?? reference/\n?? src/",
+    "describe": "fatal: bad revision 'HEAD'"
+  },
+  "packages": {
+    "duckdb": "<not installed>",
+    "geopandas": "0.14.3",
+    "shapely": "2.0.3",
+    "pyogrio": "<not installed>",
+    "pyarrow": "<not installed>",
+    "gdal": "<not installed>",
+    "fiona": "1.9.5",
+    "pandas": "2.1.4+dfsg",
+    "numpy": "1.26.4",
+    "psutil": "5.9.8",
+    "matplotlib": "3.6.3",
+    "geobench": "<not installed>"
+  }
+}

@@ -1,0 +1,11 @@
+name: buffer
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - geopandas
+  - dask
+  - distributed
+  - pip
+  - pip:
+      - dask-geopandas
