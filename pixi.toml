@@ -33,9 +33,10 @@ line_profiler = "*"
 
 [pypi-dependencies]
 # GeoBench is the lecturer's group monitor (github.com/ITC-CRIB/geobench).
-# Install method to be confirmed from its docs before wiring in (CLAUDE.md rule 6);
-# left commented until verified so `pixi install` does not fail on an unknown spec.
-# geobench = { git = "https://github.com/ITC-CRIB/geobench.git" }
+# NB: the PyPI package named "geobench" is a DIFFERENT project (ServiceNow
+# GEO-Bench ML benchmark) -- must install from the ITC-CRIB git repo, not PyPI.
+# Deps it pulls: jinja2, psutil, python-dotenv, pyyaml, plotly[express]; py>=3.10.
+geobench = { git = "https://github.com/ITC-CRIB/geobench.git" }
 
 [tasks]
 sysinfo = "python src/sysinfo.py"
