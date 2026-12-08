@@ -219,7 +219,7 @@ def convert_one(region: str, layer: str, config_id: str, out_path: str | Path,
 # --------------------------------------------------------------------------- #
 def run_matrix(region: str, layers: list[str], *, reps: int,
                out_root: Path, csv_path: Path, config_ids: list[str] | None = None,
-               wait: float = 3.0, monitor: float = 3.0,
+               wait: float = 3.0, monitor: float = 3.0, sample_interval: float = 0.5,
                keep_files: bool = False, max_rows: int | None = None) -> None:
     """Run the conversion matrix for ``region`` across ``layers`` and ``reps``."""
     configs = all_configs()
@@ -242,7 +242,8 @@ def run_matrix(region: str, layers: list[str], *, reps: int,
                         "op": "convert", "fmt": fmt, "config": cid, "rep": rep}
                 print(f"[run-matrix] {region}/{layer}/{cid} rep {rep}", flush=True)
                 row = run_benchmarked(cmd, meta=meta, outdir=run_dir, wait=wait,
-                                      monitor=monitor, csv_path=csv_path)
+                                      monitor=monitor, sample_interval=sample_interval,
+                                      csv_path=csv_path)
                 print(f"    status={row.get('status')} "
                       f"write_s={row.get('write_s')} bytes={row.get('output_bytes')}",
                       flush=True)

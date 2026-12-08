@@ -52,6 +52,38 @@ from typing import Any, Callable, Iterator
 _REPO = Path(__file__).resolve().parents[1]
 _SIDECAR_ENV = "GEOBENCH_STAGE_SIDECAR"
 
+
+def _patch_geobench_process_collector() -> None:
+    """Make GeoBench's process collector tolerant of a vanished process.
+
+    GeoBench's monitor thread checks ``process.is_running()`` and then samples
+    with ``process.as_dict()``. For a short-lived op the process can exit between
+    those two calls, raising :class:`psutil.NoSuchProcess` inside the monitor
+    thread, which then dies without marking monitoring complete -- so
+    ``get_data()`` raises ``"Monitoring not completed"`` and the whole run
+    crashes. The collector already guards child processes this way but not the
+    main process; this patch wraps ``_collect`` to return an empty sample
+    instead of raising, letting the monitor finish cleanly.
+    """
+    try:
+        import psutil
+        from geobench.collector import process_metrics as _pm
+
+        if getattr(_pm.ProcessMetricsCollector, "_biggeo_patched", False):
+            return
+        _orig = _pm.ProcessMetricsCollector._collect
+
+        def _safe_collect(self):  # noqa: ANN001, ANN202
+            try:
+                return _orig(self)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                return {}
+
+        _pm.ProcessMetricsCollector._collect = _safe_collect
+        _pm.ProcessMetricsCollector._biggeo_patched = True
+    except Exception:  # noqa: BLE001 - never block on a patch failure
+        pass
+
 # Stable column order for the append-only results CSV.
 RESULT_FIELDS = [
     "run_id",
@@ -65,6 +97,8 @@ RESULT_FIELDS = [
     "rep",
     "status",
     "exit_code",
+    "monitor_status",
+    "sample_interval",
     "read_s",
     "compute_s",
     "write_s",
@@ -415,6 +449,7 @@ def run_benchmarked(
     """
     from geobench import Benchmark  # imported lazily so unit tests need no geobench
 
+    _patch_geobench_process_collector()
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     run_id = meta.get("run_id") or uuid.uuid4().hex[:12]
@@ -450,9 +485,23 @@ def run_benchmarked(
     )
 
     t0 = time.time()
-    bench.start(process_factory=factory)
-    exit_code = proc["p"].wait()
-    bench.stop()
+    exit_code: int | None = None
+    monitor_status = "ok"
+    try:
+        bench.start(process_factory=factory)
+        exit_code = proc["p"].wait()
+        bench.stop()
+    except Exception as exc:  # noqa: BLE001 - salvage, never crash the batch
+        monitor_status = f"geobench_error: {type(exc).__name__}: {exc}"
+        if proc.get("p") is not None:
+            if proc["p"].poll() is None:
+                try:
+                    exit_code = proc["p"].wait(timeout=10)
+                except Exception:  # noqa: BLE001
+                    proc["p"].kill()
+                    exit_code = proc["p"].wait()
+            else:
+                exit_code = proc["p"].returncode
     wall = time.time() - t0
 
     # Merge: metadata + sidecar stages + aggregated GeoBench metrics.
@@ -460,6 +509,8 @@ def run_benchmarked(
         "run_id": run_id,
         "timestamp_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(),
         "exit_code": exit_code,
+        "monitor_status": monitor_status,
+        "sample_interval": sample_interval,
         **meta,
     }
     if sidecar.exists():

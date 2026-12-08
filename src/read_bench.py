@@ -120,7 +120,8 @@ def read_one(path: str, fmt: str, read_type: str, *, region: str, layer: str) ->
 
 def run_matrix(region: str, layer: str, fmt: str, file_path: Path, *, config: str,
                reps: int, csv_path: Path, read_types: list[str],
-               wait: float = 3.0, monitor: float = 3.0) -> None:
+               wait: float = 3.0, monitor: float = 3.0,
+               sample_interval: float = 0.5) -> None:
     """Benchmark the three read types for one converted file across reps."""
     for read_type in read_types:
         for rep in range(1, reps + 1):
@@ -135,7 +136,8 @@ def run_matrix(region: str, layer: str, fmt: str, file_path: Path, *, config: st
             print(f"[read] {region}/{layer}/{config}/{read_type} rep {rep}",
                   flush=True)
             row = run_benchmarked(cmd, meta=meta, outdir=run_dir, wait=wait,
-                                  monitor=monitor, csv_path=csv_path)
+                                  monitor=monitor, sample_interval=sample_interval,
+                                  csv_path=csv_path)
             print(f"    status={row.get('status')} read_s={row.get('read_s')} "
                   f"rows={row.get('output_rows')}", flush=True)
 
