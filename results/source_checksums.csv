@@ -1,0 +1,3 @@
+file,url,size_bytes,md5,last_modified_http,retrieved_utc
+utrecht.zip,https://data.crib.utwente.nl/bgp/utrecht.zip,77732714,28b46399bc51f879f5b4a2d0b64db2e2,2023-09-07T11:10:00Z,2026-12-08
+netherlands.zip,https://data.crib.utwente.nl/bgp/netherlands.zip,1317468694,a540c4279e811a84fe9e2f0c8cc83cc2,2023-09-07T11:34:28Z,2026-12-08
