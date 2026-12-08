@@ -53,7 +53,7 @@ def read_full(path: str, fmt: str):
     if fmt == "geoarrow":
         import pyarrow.feather as feather
         return gpd.GeoDataFrame.from_arrow(feather.read_table(path))
-    if fmt == "flatgeobuf":
+    if fmt in ("flatgeobuf", "shapefile"):
         import pyogrio
         return pyogrio.read_dataframe(path)
     raise ValueError(fmt)
@@ -72,7 +72,8 @@ def read_bbox(path: str, fmt: str, bbox: tuple):
     if fmt == "geoarrow":
         gdf = read_full(path, fmt)  # Arrow IPC has no spatial index
         return gdf.cx[bbox[0]:bbox[2], bbox[1]:bbox[3]]
-    if fmt == "flatgeobuf":
+    if fmt in ("flatgeobuf", "shapefile"):
+        # FlatGeobuf uses its spatial index; Shapefile does a sequential scan.
         import pyogrio
         return pyogrio.read_dataframe(path, bbox=bbox)
     raise ValueError(fmt)
@@ -88,7 +89,7 @@ def read_subset(path: str, fmt: str, columns: list[str]):
         import pyarrow.feather as feather
         table = feather.read_table(path, columns=[*columns, "geometry"])
         return gpd.GeoDataFrame.from_arrow(table)
-    if fmt == "flatgeobuf":
+    if fmt in ("flatgeobuf", "shapefile"):
         import pyogrio
         return pyogrio.read_dataframe(path, columns=columns)
     raise ValueError(fmt)
@@ -150,7 +151,7 @@ def main() -> None:
     one = sub.add_parser("read-one", help="one read (op mode)")
     one.add_argument("--file", required=True)
     one.add_argument("--fmt", required=True, choices=["geoparquet", "geoarrow",
-                                                      "flatgeobuf"])
+                                                      "flatgeobuf", "shapefile"])
     one.add_argument("--read-type", required=True, choices=["full", "bbox", "subset"])
     one.add_argument("--region", required=True, choices=list(BBOX))
     one.add_argument("--layer", required=True, choices=list(SUBSET_COLS))

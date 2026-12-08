@@ -27,6 +27,23 @@ import convert  # noqa: E402
 import read_bench  # noqa: E402
 
 
+def _run_shapefile_baseline(region: str, layers: list[str], read_types: list[str],
+                            *, reps: int, read_csv: Path, wait: float, monitor: float,
+                            sample_interval: float) -> None:
+    """Benchmark full/bbox/subset reads of the original source Shapefiles."""
+    print("\n########## SHAPEFILE READ BASELINE ##########", flush=True)
+    for layer in layers:
+        src = convert._REGIONS[region] / f"{layer}.shp"
+        if not src.exists():
+            print(f"  [skip] missing source: {src}", flush=True)
+            continue
+        read_bench.run_matrix(
+            region, layer, "shapefile", src, config="shp_original", reps=reps,
+            csv_path=read_csv, read_types=read_types, wait=wait, monitor=monitor,
+            sample_interval=sample_interval,
+        )
+
+
 def main() -> None:
     """Run both phases of Experiment A for a region."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -45,8 +62,17 @@ def main() -> None:
     parser.add_argument("--read-csv",
                         default=str(_REPO / "results" / "raw" / "read.csv"))
     parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument("--columns", default=None,
+                        help="comma-separated attribute columns to load (default: all)")
+    parser.add_argument("--load-once", action="store_true",
+                        help="load each layer once and write all configs "
+                             "(memory-bound regions, e.g. Netherlands)")
     parser.add_argument("--skip-convert", action="store_true",
                         help="reuse existing converted files; run reads only")
+    parser.add_argument("--shapefile-baseline", action="store_true",
+                        help="also benchmark reads of the original source Shapefiles")
+    parser.add_argument("--shapefile-only", action="store_true",
+                        help="benchmark ONLY the Shapefile read baseline, nothing else")
     args = parser.parse_args()
 
     layers = [s.strip() for s in args.layers.split(",") if s.strip()]
@@ -59,15 +85,35 @@ def main() -> None:
           f"| {len(ids)} configs | monitor={args.monitor} wait={args.wait} ===",
           flush=True)
 
+    cols = args.columns.split(",") if args.columns else None
+
+    if args.shapefile_only:
+        _run_shapefile_baseline(
+            args.region, layers, read_types, reps=args.reps,
+            read_csv=Path(args.read_csv), wait=args.wait, monitor=args.monitor,
+            sample_interval=args.sample_interval,
+        )
+        print("\n=== Shapefile baseline complete ===", flush=True)
+        return
+
     if not args.skip_convert:
         print("\n########## PHASE 1: CONVERSIONS ##########", flush=True)
-        convert.run_matrix(
-            args.region, layers, reps=args.reps, out_root=out_root,
-            csv_path=Path(args.convert_csv), config_ids=ids,
-            wait=args.wait, monitor=args.monitor,
-            sample_interval=args.sample_interval, keep_files=True,
-            max_rows=args.max_rows,
-        )
+        if args.load_once:
+            convert.run_matrix_once(
+                args.region, layers, out_root=out_root,
+                csv_path=Path(args.convert_csv), config_ids=ids,
+                wait=args.wait, monitor=args.monitor,
+                sample_interval=args.sample_interval, keep_files=True,
+                max_rows=args.max_rows, columns=cols,
+            )
+        else:
+            convert.run_matrix(
+                args.region, layers, reps=args.reps, out_root=out_root,
+                csv_path=Path(args.convert_csv), config_ids=ids,
+                wait=args.wait, monitor=args.monitor,
+                sample_interval=args.sample_interval, keep_files=True,
+                max_rows=args.max_rows,
+            )
 
     print("\n########## PHASE 2: READS ##########", flush=True)
     for layer in layers:
@@ -83,6 +129,13 @@ def main() -> None:
                 wait=args.wait, monitor=args.monitor,
                 sample_interval=args.sample_interval,
             )
+
+    if args.shapefile_baseline:
+        _run_shapefile_baseline(
+            args.region, layers, read_types, reps=args.reps,
+            read_csv=Path(args.read_csv), wait=args.wait, monitor=args.monitor,
+            sample_interval=args.sample_interval,
+        )
 
     print("\n=== Experiment A complete ===", flush=True)
 

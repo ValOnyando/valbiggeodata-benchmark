@@ -34,8 +34,10 @@ Decisions
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +45,12 @@ _REPO = Path(__file__).resolve().parents[1]
 _DATA_ROOT = _REPO.parent
 sys.path.insert(0, str(_REPO / "src"))
 
-from harness import StageRecorder, run_benchmarked  # noqa: E402
+from harness import (  # noqa: E402
+    RESULT_FIELDS,
+    StageRecorder,
+    append_row,
+    run_benchmarked,
+)
 
 _REGIONS = {
     "utrecht": _DATA_ROOT / "utrecht" / "utrecht",
@@ -215,6 +222,129 @@ def convert_one(region: str, layer: str, config_id: str, out_path: str | Path,
 
 
 # --------------------------------------------------------------------------- #
+# Load-once op: load a layer once, write every config (for memory-bound NL)     #
+# --------------------------------------------------------------------------- #
+def convert_layer_once(region: str, layer: str, config_ids: list[str] | None,
+                       out_root: str | Path, *, columns: list[str] | None = None,
+                       max_rows: int | None = None, keep_files: bool = True) -> dict:
+    """Load a layer once and write every requested config from memory.
+
+    Designed for the memory-bound Netherlands layers: the 12 GB point / 7.4 GB
+    line ``.dbf`` is read a single time instead of once per config. Per-config
+    write time, size and (optional) Hilbert-sort time are recorded in the
+    sidecar under ``per_config``; the shared read time and peak RSS come from the
+    enclosing harness/GeoBench wrap (one resource profile for the whole layer).
+
+    Returns
+    -------
+    dict
+        Sidecar payload with ``per_config`` breakdown.
+    """
+    configs = all_configs()
+    ids = config_ids or list(configs)
+    out_root = Path(out_root)
+    rec = StageRecorder(meta={"tool": "convert", "region": region, "layer": layer,
+                              "op": "convert_once", "fmt": "mixed", "config": "ALL"})
+    try:
+        with rec.stage("read"):
+            gdf = load_layer(region, layer, columns=columns, max_rows=max_rows)
+        n = len(gdf)
+
+        # Cache the Hilbert-ordered frame once if any config needs it.
+        hilbert_gdf = None
+        per_config: dict[str, Any] = {}
+        for cid in ids:
+            cfg = configs[cid]
+            order = cfg.get("order", "original")
+            t0 = time.perf_counter()
+            if order == "hilbert":
+                if hilbert_gdf is None:
+                    hilbert_gdf = apply_order(gdf, "hilbert")
+                g = hilbert_gdf
+            else:
+                g = gdf
+            t_sort = time.perf_counter() - t0
+
+            out = out_root / region / layer / f"{cid}.{_EXT[cfg['fmt']]}"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            t0 = time.perf_counter()
+            write_layer(g, cfg, out)
+            t_write = time.perf_counter() - t0
+            sz = os.path.getsize(out)
+            per_config[cid] = {"fmt": cfg["fmt"], "compute_s": round(t_sort, 4),
+                               "write_s": round(t_write, 4), "output_bytes": sz}
+            if not keep_files:
+                out.unlink()
+            print(f"  [once] {layer}/{cid} write_s={t_write:.3f} bytes={sz}",
+                  flush=True)
+        return rec.finalize(output_rows=n, per_config=per_config)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        return rec.finalize(status="error",
+                            error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+
+
+def run_matrix_once(region: str, layers: list[str], *, out_root: Path, csv_path: Path,
+                    config_ids: list[str] | None = None, wait: float = 3.0,
+                    monitor: float = 3.0, sample_interval: float = 0.5,
+                    keep_files: bool = True, max_rows: int | None = None,
+                    columns: list[str] | None = None) -> None:
+    """Run load-once conversion per layer and expand to per-config result rows.
+
+    One harness-wrapped subprocess per layer captures the shared load time and
+    peak RSS; the sidecar's ``per_config`` breakdown is then expanded into one
+    convert.csv row per config (resource metrics are layer-shared, flagged in
+    ``notes``).
+    """
+    configs = all_configs()
+    ids = config_ids or list(configs)
+    for layer in layers:
+        run_dir = _REPO / "results" / "geobench" / "convert_once" / f"{region}_{layer}"
+        cmd = ["python", str(Path(__file__).resolve()), "convert-layer-once",
+               "--region", region, "--layer", layer, "--out-root", str(out_root),
+               "--config-ids", ",".join(ids)]
+        if max_rows is not None:
+            cmd += ["--max-rows", str(max_rows)]
+        if columns is not None:
+            cmd += ["--columns", ",".join(columns)]
+        if keep_files:
+            cmd += ["--keep-files"]
+        meta = {"tool": "convert", "region": region, "layer": layer,
+                "op": "convert", "fmt": "mixed", "config": "ALL", "rep": 1}
+        print(f"[run-matrix-once] {region}/{layer} ({len(ids)} configs)", flush=True)
+        row = run_benchmarked(cmd, meta=meta, outdir=run_dir, wait=wait,
+                              monitor=monitor, sample_interval=sample_interval)
+        per_config = row.get("per_config") or {}
+        if isinstance(per_config, str):
+            try:
+                per_config = json.loads(per_config)
+            except json.JSONDecodeError:
+                per_config = {}
+        print(f"    layer status={row.get('status')} read_s={row.get('read_s')} "
+              f"peak_rss_mb={row.get('peak_rss_mb')} "
+              f"configs_written={len(per_config)}", flush=True)
+        # Expand into one row per config (resource metrics are layer-shared).
+        for cid in ids:
+            pc = per_config.get(cid)
+            base = {k: row.get(k) for k in RESULT_FIELDS}
+            base.update(region=region, layer=layer, tool="convert", op="convert",
+                        config=cid, rep=1, run_id=row.get("run_id"),
+                        timestamp_utc=row.get("timestamp_utc"),
+                        status=row.get("status"))
+            if pc:
+                base.update(fmt=pc["fmt"], write_s=pc["write_s"],
+                            compute_s=pc["compute_s"], output_bytes=pc["output_bytes"],
+                            output_rows=row.get("output_rows"))
+            else:
+                base["fmt"] = configs[cid]["fmt"]
+                if row.get("status") == "ok":
+                    base["status"] = "missing"
+            base["notes"] = ((base.get("notes") or "")
+                             + " load_once:resource_metrics_layer_shared").strip()
+            append_row(base, csv_path)
+
+
+# --------------------------------------------------------------------------- #
 # Driver: run the matrix through the harness                                   #
 # --------------------------------------------------------------------------- #
 def run_matrix(region: str, layers: list[str], *, reps: int,
@@ -268,6 +398,16 @@ def main() -> None:
     one.add_argument("--columns", default=None,
                      help="comma-separated attribute columns (default: all)")
 
+    once = sub.add_parser("convert-layer-once",
+                          help="load a layer once, write all configs (op mode)")
+    once.add_argument("--region", required=True, choices=list(_REGIONS))
+    once.add_argument("--layer", required=True)
+    once.add_argument("--config-ids", default=None)
+    once.add_argument("--out-root", default=str(_REPO / "data" / "converted"))
+    once.add_argument("--max-rows", type=int, default=None)
+    once.add_argument("--columns", default=None)
+    once.add_argument("--keep-files", action="store_true")
+
     mx = sub.add_parser("run-matrix", help="run the matrix through the harness")
     mx.add_argument("--region", required=True, choices=list(_REGIONS))
     mx.add_argument("--layers", default="point,line,polygon")
@@ -289,6 +429,17 @@ def main() -> None:
         res = convert_one(args.region, args.layer, args.config_id, args.out,
                           columns=cols, max_rows=args.max_rows)
         print(res.get("status"), res.get("output_bytes"), res.get("error", ""))
+        if res.get("status") != "ok":
+            sys.exit(1)
+
+    elif args.command == "convert-layer-once":
+        cols = args.columns.split(",") if args.columns else None
+        ids = args.config_ids.split(",") if args.config_ids else None
+        res = convert_layer_once(args.region, args.layer, ids, args.out_root,
+                                 columns=cols, max_rows=args.max_rows,
+                                 keep_files=args.keep_files)
+        print(res.get("status"), "configs:", len(res.get("per_config", {})),
+              res.get("error", ""))
         if res.get("status") != "ok":
             sys.exit(1)
 
