@@ -392,16 +392,30 @@ def aggregate_result(result: dict) -> dict:
 # 3. Runner                                                                    #
 # --------------------------------------------------------------------------- #
 def append_row(row: dict, csv_path: str | Path) -> None:
-    """Append one result row to an append-only CSV (header written if new)."""
+    """Append one result row to an append-only CSV (header written if new).
+
+    If the file already exists, rows are written against *its* header (aligned
+    by key), so adding fields to :data:`RESULT_FIELDS` later can never shift the
+    columns of an existing CSV. Values whose key is not a column are folded into
+    ``notes``.
+    """
     csv_path = Path(csv_path)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    full = {k: row.get(k, "") for k in RESULT_FIELDS}
-    extra = {k: v for k, v in row.items() if k not in RESULT_FIELDS}
-    if extra:
-        full["notes"] = (full.get("notes") or "") + " " + json.dumps(extra)
+
+    fieldnames = RESULT_FIELDS
+    if csv_path.exists():
+        with csv_path.open(newline="", encoding="utf-8") as fh:
+            existing = next(csv.reader(fh), None)
+        if existing:
+            fieldnames = existing
+
+    full = {k: row.get(k, "") for k in fieldnames}
+    extra = {k: v for k, v in row.items() if k not in fieldnames}
+    if extra and "notes" in fieldnames:
+        full["notes"] = ((full.get("notes") or "") + " " + json.dumps(extra)).strip()
     new = not csv_path.exists()
     with csv_path.open("a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=RESULT_FIELDS)
+        writer = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
         if new:
             writer.writeheader()
         writer.writerow(full)

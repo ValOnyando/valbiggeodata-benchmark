@@ -13,8 +13,9 @@ outputs/
 # ---- Large / generated benchmark outputs ----
 # Keep small append-only CSVs and validation results under version control,
 # but exclude heavy artefacts and raw monitor dumps that can exceed 50 MB.
-results/geobench/*.html
-results/geobench/*.json
+results/geobench/
+results/raw/*_PREREPAIR.csv
+results/raw/*_FAILED_partial*.csv
 results/figures/*.png
 results/samples/
 *.parquet
