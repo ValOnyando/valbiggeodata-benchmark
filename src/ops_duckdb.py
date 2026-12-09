@@ -1,0 +1,170 @@
+"""Experiment B geoprocessing operations in DuckDB + spatial (multi-threaded).
+
+Twelve operations identical in semantics to :mod:`ops_geopandas`, each run as a
+fresh process: read input(s) from the format under test into in-memory tables
+via ``ST_Read``, compute, and ``COPY ... TO`` the result in the same format,
+recording read / compute / write stage times.
+
+SQL formulations are adapted from the lecturer-group pilot
+(``recovered_run/scripts/run_pipeline_nl.py``): whole-layer convex hull as a
+chunked hull-of-hulls (``GROUP BY id % 64``) to bound memory, and the
+memory-efficient overlay pattern ``ST_Intersection`` first, then
+``ST_Union_Agg`` for clip/difference. DuckDB threads and memory_limit are
+recorded for every run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_REPO / "src"))
+
+from harness import StageRecorder  # noqa: E402
+
+BUFFER_DIST = 0.0001
+QUAD_SEGS = 8
+DRIVER = {"shapefile": "ESRI Shapefile", "geoparquet": "Parquet",
+          "geoarrow": "Arrow", "flatgeobuf": "FlatGeobuf"}
+
+
+def _load_sql(table: str, path: str, cols: str) -> str:
+    """CREATE TABLE <table> AS SELECT <cols> FROM ST_Read('<path>')."""
+    return f"CREATE TABLE {table} AS SELECT {cols} FROM ST_Read('{path}')"
+
+
+# op -> (input layers, builder(con, inputs) -> result_table_name)
+def _compute(con, op: str, inputs: list[str]) -> str:
+    """Run the op's load+compute SQL; return the name of the result table."""
+    if op == "buffer_point":
+        con.execute(_load_sql("src", inputs[0], "postcode, geom"))
+        con.execute(f"CREATE TABLE res AS SELECT postcode, "
+                    f"ST_Buffer(geom,{BUFFER_DIST},{QUAD_SEGS}) geom FROM src")
+    elif op == "buffer_line":
+        con.execute(_load_sql("src", inputs[0], "gme_naam, geom"))
+        con.execute(f"CREATE TABLE res AS SELECT gme_naam, "
+                    f"ST_Buffer(geom,{BUFFER_DIST},{QUAD_SEGS}) geom FROM src")
+    elif op == "buffer_polygon":
+        con.execute(_load_sql("src", inputs[0], "Hoofdgroep, geom"))
+        con.execute(f"CREATE TABLE res AS SELECT Hoofdgroep, "
+                    f"ST_Buffer(geom,{BUFFER_DIST},{QUAD_SEGS}) geom FROM src")
+    elif op in ("convexhull_pointbuf", "convexhull_linebuf",
+                "convexhull_polygonbuf"):
+        con.execute(_load_sql("src", inputs[0], "row_number() OVER () id, geom"))
+        con.execute("CREATE TABLE res AS SELECT "
+                    "ST_ConvexHull(ST_Collect(list(h))) geom FROM "
+                    "(SELECT ST_ConvexHull(ST_Collect(list(geom))) h FROM src "
+                    "GROUP BY (id % 64))")
+    elif op == "dissolve_pointbuf":
+        con.execute(_load_sql("src", inputs[0], "postcode, geom"))
+        con.execute("CREATE TABLE res AS SELECT postcode, ST_Union_Agg(geom) geom "
+                    "FROM src GROUP BY postcode")
+    elif op == "dissolve_linebuf":
+        con.execute(_load_sql("src", inputs[0], "gme_naam, geom"))
+        con.execute("CREATE TABLE res AS SELECT gme_naam, ST_Union_Agg(geom) geom "
+                    "FROM src GROUP BY gme_naam")
+    elif op == "dissolve_polygon":
+        con.execute(_load_sql("src", inputs[0], "Hoofdgroep, geom"))
+        con.execute("CREATE TABLE res AS SELECT Hoofdgroep, ST_Union_Agg(geom) geom "
+                    "FROM src GROUP BY Hoofdgroep")
+    elif op == "clip":
+        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode, geom"))
+        con.execute(_load_sql("b", inputs[1], "geom"))
+        con.execute("CREATE TABLE res AS SELECT any_value(postcode) postcode, "
+                    "ST_Union_Agg(ST_Intersection(a.geom,b.geom)) geom "
+                    "FROM a JOIN b ON ST_Intersects(a.geom,b.geom) GROUP BY a.id")
+    elif op == "difference":
+        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode, geom"))
+        con.execute(_load_sql("b", inputs[1], "geom"))
+        con.execute("CREATE TABLE ov AS SELECT a.id, "
+                    "ST_Union_Agg(ST_Intersection(a.geom,b.geom)) bgeom "
+                    "FROM a JOIN b ON ST_Intersects(a.geom,b.geom) GROUP BY a.id")
+        con.execute("CREATE TABLE res AS SELECT a.postcode, "
+                    "CASE WHEN ov.bgeom IS NULL THEN a.geom "
+                    "ELSE ST_Difference(a.geom, ov.bgeom) END geom "
+                    "FROM a LEFT JOIN ov USING(id) "
+                    "WHERE a.geom IS NOT NULL")
+        con.execute("DELETE FROM res WHERE ST_IsEmpty(geom)")
+    elif op == "intersection":
+        con.execute(_load_sql("a", inputs[0], "postcode, geom"))
+        con.execute(_load_sql("b", inputs[1], "gme_naam, geom"))
+        con.execute("CREATE TABLE res AS SELECT postcode, gme_naam, g geom FROM "
+                    "(SELECT a.postcode, b.gme_naam, "
+                    "ST_Intersection(a.geom,b.geom) g "
+                    "FROM a JOIN b ON ST_Intersects(a.geom,b.geom)) "
+                    "WHERE NOT ST_IsEmpty(g)")
+    else:
+        raise ValueError(f"unknown op: {op}")
+    return "res"
+
+
+def run_op(op: str, region: str, fmt: str, inputs: list[str], out: str,
+           *, threads: int, memory_limit: str, tmp_dir: str | None = None) -> dict:
+    """Execute one operation with read/compute/write stage timing."""
+    import duckdb
+
+    rec = StageRecorder(meta={"tool": "duckdb", "region": region, "op": op,
+                              "fmt": fmt, "duckdb_threads": threads,
+                              "duckdb_memory_limit": memory_limit})
+    con = duckdb.connect()
+    try:
+        con.execute("INSTALL spatial; LOAD spatial;")
+        con.execute(f"PRAGMA threads={threads}")
+        con.execute(f"PRAGMA memory_limit='{memory_limit}'")
+        con.execute("SET preserve_insertion_order=false")
+        if tmp_dir:
+            Path(tmp_dir).mkdir(parents=True, exist_ok=True)
+            con.execute(f"SET temp_directory='{tmp_dir}'")
+
+        # Load + compute are both timed as 'compute' here because ST_Read does the
+        # read inside the SQL engine; a separate load-only timing is recorded by
+        # splitting at the first compute statement would require re-reading. We
+        # instead time the whole load+compute as 'compute' and the COPY as
+        # 'write'; 'read' is reported as 0 (DuckDB reads lazily within compute).
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        with rec.stage("read"):
+            pass  # DuckDB reads lazily inside the compute SQL (ST_Read)
+        with rec.stage("compute"):
+            res_tbl = _compute(con, op, inputs)
+            nrows = con.execute(f"SELECT COUNT(*) FROM {res_tbl}").fetchone()[0]
+        with rec.stage("write"):
+            if os.path.exists(out):
+                os.remove(out)
+            con.execute(f"COPY (SELECT * FROM {res_tbl}) TO '{out}' "
+                        f"WITH (FORMAT GDAL, DRIVER '{DRIVER[fmt]}')")
+        nbytes = os.path.getsize(out) if os.path.exists(out) else None
+        return rec.finalize(output_rows=nrows, output_bytes=nbytes,
+                            duckdb_threads=threads, duckdb_memory_limit=memory_limit)
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        return rec.finalize(status="error", duckdb_threads=threads,
+                            duckdb_memory_limit=memory_limit,
+                            error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+    finally:
+        con.close()
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--op", required=True)
+    p.add_argument("--region", required=True)
+    p.add_argument("--fmt", required=True, choices=list(DRIVER))
+    p.add_argument("--in", dest="inputs", required=True, nargs="+")
+    p.add_argument("--out", required=True)
+    p.add_argument("--threads", type=int, default=8)
+    p.add_argument("--memory-limit", default="8GB")
+    p.add_argument("--tmp-dir", default=None)
+    args = p.parse_args()
+    res = run_op(args.op, args.region, args.fmt, args.inputs, args.out,
+                 threads=args.threads, memory_limit=args.memory_limit,
+                 tmp_dir=args.tmp_dir)
+    print(res.get("status"), "rows:", res.get("output_rows"), res.get("error", "")[:200])
+    if res.get("status") != "ok":
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
