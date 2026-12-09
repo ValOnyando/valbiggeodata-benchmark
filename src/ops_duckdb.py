@@ -31,70 +31,77 @@ DRIVER = {"shapefile": "ESRI Shapefile", "geoparquet": "Parquet",
           "geoarrow": "Arrow", "flatgeobuf": "FlatGeobuf"}
 
 
-def _load_sql(table: str, path: str, cols: str) -> str:
-    """CREATE TABLE <table> AS SELECT <cols> FROM ST_Read('<path>')."""
-    return f"CREATE TABLE {table} AS SELECT {cols} FROM ST_Read('{path}')"
+def _load_sql(table: str, path: str, cols: str, fmt: str) -> str:
+    """CREATE TABLE loading a layer with a standardized ``geometry`` column.
+
+    GeoParquet is read natively with ``read_parquet`` (the geometry column comes
+    back as a GEOMETRY type); Shapefile/FlatGeobuf are read with ``ST_Read``
+    (GDAL), whose geometry column ``geom`` is aliased to ``geometry``. DuckDB's
+    bundled GDAL has no Parquet driver, hence the split.
+    """
+    pre = f"{cols}, " if cols else ""
+    if fmt == "geoparquet":
+        return f"CREATE TABLE {table} AS SELECT {pre}geometry FROM read_parquet('{path}')"
+    return f"CREATE TABLE {table} AS SELECT {pre}geom AS geometry FROM ST_Read('{path}')"
 
 
-# op -> (input layers, builder(con, inputs) -> result_table_name)
-def _compute(con, op: str, inputs: list[str]) -> str:
+def _compute(con, op: str, inputs: list[str], fmt: str) -> str:
     """Run the op's load+compute SQL; return the name of the result table."""
     if op == "buffer_point":
-        con.execute(_load_sql("src", inputs[0], "postcode, geom"))
+        con.execute(_load_sql("src", inputs[0], "postcode", fmt))
         con.execute(f"CREATE TABLE res AS SELECT postcode, "
-                    f"ST_Buffer(geom,{BUFFER_DIST},{QUAD_SEGS}) geom FROM src")
+                    f"ST_Buffer(geometry,{BUFFER_DIST},{QUAD_SEGS}) geometry FROM src")
     elif op == "buffer_line":
-        con.execute(_load_sql("src", inputs[0], "gme_naam, geom"))
+        con.execute(_load_sql("src", inputs[0], "gme_naam", fmt))
         con.execute(f"CREATE TABLE res AS SELECT gme_naam, "
-                    f"ST_Buffer(geom,{BUFFER_DIST},{QUAD_SEGS}) geom FROM src")
+                    f"ST_Buffer(geometry,{BUFFER_DIST},{QUAD_SEGS}) geometry FROM src")
     elif op == "buffer_polygon":
-        con.execute(_load_sql("src", inputs[0], "Hoofdgroep, geom"))
+        con.execute(_load_sql("src", inputs[0], "Hoofdgroep", fmt))
         con.execute(f"CREATE TABLE res AS SELECT Hoofdgroep, "
-                    f"ST_Buffer(geom,{BUFFER_DIST},{QUAD_SEGS}) geom FROM src")
+                    f"ST_Buffer(geometry,{BUFFER_DIST},{QUAD_SEGS}) geometry FROM src")
     elif op in ("convexhull_pointbuf", "convexhull_linebuf",
                 "convexhull_polygonbuf"):
-        con.execute(_load_sql("src", inputs[0], "row_number() OVER () id, geom"))
+        con.execute(_load_sql("src", inputs[0], "row_number() OVER () id", fmt))
         con.execute("CREATE TABLE res AS SELECT "
-                    "ST_ConvexHull(ST_Collect(list(h))) geom FROM "
-                    "(SELECT ST_ConvexHull(ST_Collect(list(geom))) h FROM src "
+                    "ST_ConvexHull(ST_Collect(list(h))) geometry FROM "
+                    "(SELECT ST_ConvexHull(ST_Collect(list(geometry))) h FROM src "
                     "GROUP BY (id % 64))")
     elif op == "dissolve_pointbuf":
-        con.execute(_load_sql("src", inputs[0], "postcode, geom"))
-        con.execute("CREATE TABLE res AS SELECT postcode, ST_Union_Agg(geom) geom "
-                    "FROM src GROUP BY postcode")
+        con.execute(_load_sql("src", inputs[0], "postcode", fmt))
+        con.execute("CREATE TABLE res AS SELECT postcode, "
+                    "ST_Union_Agg(geometry) geometry FROM src GROUP BY postcode")
     elif op == "dissolve_linebuf":
-        con.execute(_load_sql("src", inputs[0], "gme_naam, geom"))
-        con.execute("CREATE TABLE res AS SELECT gme_naam, ST_Union_Agg(geom) geom "
-                    "FROM src GROUP BY gme_naam")
+        con.execute(_load_sql("src", inputs[0], "gme_naam", fmt))
+        con.execute("CREATE TABLE res AS SELECT gme_naam, "
+                    "ST_Union_Agg(geometry) geometry FROM src GROUP BY gme_naam")
     elif op == "dissolve_polygon":
-        con.execute(_load_sql("src", inputs[0], "Hoofdgroep, geom"))
-        con.execute("CREATE TABLE res AS SELECT Hoofdgroep, ST_Union_Agg(geom) geom "
-                    "FROM src GROUP BY Hoofdgroep")
+        con.execute(_load_sql("src", inputs[0], "Hoofdgroep", fmt))
+        con.execute("CREATE TABLE res AS SELECT Hoofdgroep, "
+                    "ST_Union_Agg(geometry) geometry FROM src GROUP BY Hoofdgroep")
     elif op == "clip":
-        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode, geom"))
-        con.execute(_load_sql("b", inputs[1], "geom"))
+        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode", fmt))
+        con.execute(_load_sql("b", inputs[1], "", fmt))
         con.execute("CREATE TABLE res AS SELECT any_value(postcode) postcode, "
-                    "ST_Union_Agg(ST_Intersection(a.geom,b.geom)) geom "
-                    "FROM a JOIN b ON ST_Intersects(a.geom,b.geom) GROUP BY a.id")
+                    "ST_Union_Agg(ST_Intersection(a.geometry,b.geometry)) geometry "
+                    "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) GROUP BY a.id")
     elif op == "difference":
-        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode, geom"))
-        con.execute(_load_sql("b", inputs[1], "geom"))
+        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode", fmt))
+        con.execute(_load_sql("b", inputs[1], "", fmt))
         con.execute("CREATE TABLE ov AS SELECT a.id, "
-                    "ST_Union_Agg(ST_Intersection(a.geom,b.geom)) bgeom "
-                    "FROM a JOIN b ON ST_Intersects(a.geom,b.geom) GROUP BY a.id")
+                    "ST_Union_Agg(ST_Intersection(a.geometry,b.geometry)) bgeom "
+                    "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) GROUP BY a.id")
         con.execute("CREATE TABLE res AS SELECT a.postcode, "
-                    "CASE WHEN ov.bgeom IS NULL THEN a.geom "
-                    "ELSE ST_Difference(a.geom, ov.bgeom) END geom "
-                    "FROM a LEFT JOIN ov USING(id) "
-                    "WHERE a.geom IS NOT NULL")
-        con.execute("DELETE FROM res WHERE ST_IsEmpty(geom)")
+                    "CASE WHEN ov.bgeom IS NULL THEN a.geometry "
+                    "ELSE ST_Difference(a.geometry, ov.bgeom) END geometry "
+                    "FROM a LEFT JOIN ov USING(id) WHERE a.geometry IS NOT NULL")
+        con.execute("DELETE FROM res WHERE ST_IsEmpty(geometry)")
     elif op == "intersection":
-        con.execute(_load_sql("a", inputs[0], "postcode, geom"))
-        con.execute(_load_sql("b", inputs[1], "gme_naam, geom"))
-        con.execute("CREATE TABLE res AS SELECT postcode, gme_naam, g geom FROM "
+        con.execute(_load_sql("a", inputs[0], "postcode", fmt))
+        con.execute(_load_sql("b", inputs[1], "gme_naam", fmt))
+        con.execute("CREATE TABLE res AS SELECT postcode, gme_naam, g geometry FROM "
                     "(SELECT a.postcode, b.gme_naam, "
-                    "ST_Intersection(a.geom,b.geom) g "
-                    "FROM a JOIN b ON ST_Intersects(a.geom,b.geom)) "
+                    "ST_Intersection(a.geometry,b.geometry) g "
+                    "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry)) "
                     "WHERE NOT ST_IsEmpty(g)")
     else:
         raise ValueError(f"unknown op: {op}")
@@ -112,6 +119,9 @@ def run_op(op: str, region: str, fmt: str, inputs: list[str], out: str,
     con = duckdb.connect()
     try:
         con.execute("INSTALL spatial; LOAD spatial;")
+        # Required for correct GDAL COPY TO axis order on EPSG:4326 (lon/lat is
+        # stored XY); without it DuckDB v2.0 refuses GDAL writes with an SRS.
+        con.execute("SET geometry_always_xy = true")
         con.execute(f"PRAGMA threads={threads}")
         con.execute(f"PRAGMA memory_limit='{memory_limit}'")
         con.execute("SET preserve_insertion_order=false")
@@ -128,13 +138,19 @@ def run_op(op: str, region: str, fmt: str, inputs: list[str], out: str,
         with rec.stage("read"):
             pass  # DuckDB reads lazily inside the compute SQL (ST_Read)
         with rec.stage("compute"):
-            res_tbl = _compute(con, op, inputs)
+            res_tbl = _compute(con, op, inputs, fmt)
             nrows = con.execute(f"SELECT COUNT(*) FROM {res_tbl}").fetchone()[0]
         with rec.stage("write"):
             if os.path.exists(out):
                 os.remove(out)
-            con.execute(f"COPY (SELECT * FROM {res_tbl}) TO '{out}' "
-                        f"WITH (FORMAT GDAL, DRIVER '{DRIVER[fmt]}')")
+            if fmt == "geoparquet":
+                # DuckDB's bundled GDAL has no Parquet driver; native COPY writes
+                # GeoParquet (geometry column) that GeoPandas reads back.
+                con.execute(f"COPY (SELECT * FROM {res_tbl}) TO '{out}' "
+                            f"(FORMAT parquet)")
+            else:
+                con.execute(f"COPY (SELECT * FROM {res_tbl}) TO '{out}' "
+                            f"WITH (FORMAT GDAL, DRIVER '{DRIVER[fmt]}')")
         nbytes = os.path.getsize(out) if os.path.exists(out) else None
         return rec.finalize(output_rows=nrows, output_bytes=nbytes,
                             duckdb_threads=threads, duckdb_memory_limit=memory_limit)
