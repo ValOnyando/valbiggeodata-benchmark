@@ -73,14 +73,16 @@ def resolve_inputs(keys: list[str], region: str, tool: str, fmt: str,
 def run_matrix(region: str, tools: list[str], fmts: list[str], *, reps: int,
                cloud_config: str, bench: bool, csv_path: Path,
                threads: int, memory_limit: str, tmp_dir: str,
-               wait: float, monitor: float, sample_interval: float) -> int:
+               wait: float, monitor: float, sample_interval: float,
+               ops_filter: list[str] | None = None) -> int:
     """Run the op matrix; return the number of failed ops."""
     failures = 0
+    ops = [(o, k) for o, k in OPS if not ops_filter or o in ops_filter]
     for tool in tools:
         module = str(_REPO / "src" / _OPS_MODULE[tool])
         for fmt in fmts:
             for rep in range(1, reps + 1):
-                for op, keys in OPS:
+                for op, keys in ops:
                     inputs = resolve_inputs(keys, region, tool, fmt, cloud_config)
                     out = out_path(region, tool, fmt, op)
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -126,6 +128,8 @@ def main() -> None:
     p.add_argument("--cloud-config", default="gpq_zstd1",
                    help="Exp A config id for the cloud format source files")
     p.add_argument("--reps", type=int, default=1)
+    p.add_argument("--ops", default=None,
+                   help="comma-separated subset of ops to run (default: all 12)")
     p.add_argument("--bench", action="store_true",
                    help="wrap each op with the GeoBench harness")
     p.add_argument("--csv", default=str(_REPO / "results" / "raw" / "ops.csv"))
@@ -143,6 +147,7 @@ def main() -> None:
         csv_path=Path(args.csv), threads=args.threads,
         memory_limit=args.memory_limit, tmp_dir=args.tmp_dir,
         wait=args.wait, monitor=args.monitor, sample_interval=args.sample_interval,
+        ops_filter=args.ops.split(",") if args.ops else None,
     )
     print(f"\n=== Experiment B done: {failures} failed op(s) ===")
     sys.exit(1 if failures else 0)

@@ -62,10 +62,15 @@ def _compute(con, op: str, inputs: list[str], fmt: str) -> str:
     elif op in ("convexhull_pointbuf", "convexhull_linebuf",
                 "convexhull_polygonbuf"):
         con.execute(_load_sql("src", inputs[0], "row_number() OVER () id", fmt))
-        con.execute("CREATE TABLE res AS SELECT "
-                    "ST_ConvexHull(ST_Collect(list(h))) geometry FROM "
-                    "(SELECT ST_ConvexHull(ST_Collect(list(geometry))) h FROM src "
-                    "GROUP BY (id % 64))")
+        # Chunked hull-of-hulls (exact, since hull is associative). Chunk count
+        # scales with feature count to bound the per-chunk in-memory collection
+        # (~20k geometries/chunk), so the 9.26M-point layer does not OOM.
+        n = con.execute("SELECT COUNT(*) FROM src").fetchone()[0]
+        nchunks = max(64, n // 20000)
+        con.execute(f"CREATE TABLE res AS SELECT "
+                    f"ST_ConvexHull(ST_Collect(list(h))) geometry FROM "
+                    f"(SELECT ST_ConvexHull(ST_Collect(list(geometry))) h FROM src "
+                    f"GROUP BY (id % {nchunks}))")
     elif op == "dissolve_pointbuf":
         con.execute(_load_sql("src", inputs[0], "postcode", fmt))
         con.execute("CREATE TABLE res AS SELECT postcode, "
