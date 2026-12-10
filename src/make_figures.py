@@ -172,6 +172,59 @@ def fig_ops_utrecht(ops):
     plt.close(fig)
 
 
+def fig_ops_nl(ops):
+    """Netherlands op compute time, DuckDB vs GeoPandas (GeoPandas OOMs marked)."""
+    order = ["buffer_point", "buffer_line", "buffer_polygon",
+             "convexhull_pointbuf", "convexhull_linebuf", "convexhull_polygonbuf",
+             "dissolve_pointbuf", "dissolve_linebuf", "dissolve_polygon",
+             "clip", "difference", "intersection"]
+
+    def val(op, tool):
+        rows = [r for r in ops if r["region"] == "netherlands"
+                and r["fmt"] == "geoparquet" and r["op"] == op and r["tool"] == tool]
+        ok = [_f(r["compute_s"]) for r in rows if r["status"] == "ok" and _f(r["compute_s"])]
+        if ok:
+            return min(ok), "ok"            # the completing (batched) run
+        if rows:
+            return None, "error"
+        return None, "none"
+
+    present = [op for op in order if val(op, "duckdb")[1] == "ok"]
+    if not present:
+        return
+    fig, ax = plt.subplots(figsize=(8, 5.5))
+    y = range(len(present))
+    h = 0.38
+    for i, op in enumerate(present):
+        dv, _ = val(op, "duckdb")
+        gv, gstatus = val(op, "geopandas")
+        ax.barh(i + h / 2, dv, height=h, color=BLUE,
+                label="DuckDB" if i == 0 else None)
+        if gstatus == "ok":
+            ax.barh(i - h / 2, gv, height=h, color=ORANGE,
+                    label="GeoPandas" if i == 0 else None)
+            ax.text(gv, i - h / 2, f" {gv:.0f}", va="center", fontsize=7, color=TEXT2)
+        else:
+            ax.text(1, i - h / 2, "  GeoPandas: memory-limited (OOM)",
+                    va="center", fontsize=7, color="#dc3c3d")
+        ax.text(dv, i + h / 2, f" {dv:.0f}", va="center", fontsize=7, color=TEXT2)
+    ax.set_yticks(list(y))
+    ax.set_yticklabels(present, fontsize=8)
+    ax.invert_yaxis()
+    ax.set_xscale("log")
+    ax.set_xlabel("compute time (s, log scale)")
+    ax.set_title("Netherlands op compute time: DuckDB vs GeoPandas "
+                 "(GeoPandas OOMs on the overlays)", fontsize=10.5, loc="left")
+    ax.legend(frameon=False, fontsize=9)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    fig.tight_layout()
+    fig.savefig(_FIG / "06_ops_nl_duckdb_vs_geopandas.png")
+    plt.close(fig)
+
+
 def fig_scaling(ops):
     """Utrecht vs Netherlands DuckDB compute time for shared ops (scaling)."""
     show = ["buffer_point", "dissolve_pointbuf", "clip"]
@@ -281,6 +334,7 @@ def main():
     fig_compression(conv)
     fig_read_speed(read)
     fig_ops_utrecht(ops)
+    fig_ops_nl(ops)
     fig_scaling(ops)
     fig_percore()
     made = sorted(p.name for p in _FIG.glob("*.png"))
