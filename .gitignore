@@ -35,3 +35,4 @@ logs/
 
 # ---- Internal execution brief (kept local, not published) ----
 CLAUDE.md
+results/raw/ops_NL_partial_*.csv
