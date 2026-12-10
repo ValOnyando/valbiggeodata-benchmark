@@ -1,0 +1,13 @@
+region,op,duckdb_n,duckdb_area,geopandas_n,geopandas_area,count_match,area_rel_diff,pass,note
+netherlands,buffer_point,9259036,0.28901573037587647,9259036,0.28901573037587647,True,0.0,True,
+netherlands,buffer_line,1101626,0.4185364102673619,1101626,0.4185364102673617,True,3.9789478193161637e-16,True,
+netherlands,buffer_polygon,156610,6.104842812420117,156610,6.104842812419982,True,2.2114102515425837e-14,True,
+netherlands,convexhull_pointbuf,1,6.996648272936547,1,6.996648272936547,True,0.0,True,
+netherlands,convexhull_linebuf,1,7.032429910106411,1,7.032429910106411,True,0.0,True,
+netherlands,convexhull_polygonbuf,1,7.248271848772974,1,7.248271848772974,True,0.0,True,
+netherlands,dissolve_pointbuf,,,462119,0.1481449473747129,,,,single variant
+netherlands,dissolve_linebuf,,,355,0.35954260798934845,,,,single variant
+netherlands,dissolve_polygon,,,14,5.476432275549181,,,,single variant
+netherlands,clip,,,,,,,,single variant
+netherlands,difference,9249946,0.2250178267454757,,,,,,DuckDB only (GeoPandas exceeded RAM+swap)
+netherlands,intersection,8770043,0.0726990526504628,,,,,,DuckDB only (GeoPandas exceeded RAM+swap)
