@@ -45,8 +45,15 @@ def _load_sql(table: str, path: str, cols: str, fmt: str) -> str:
     return f"CREATE TABLE {table} AS SELECT {pre}geom AS geometry FROM ST_Read('{path}')"
 
 
-def _compute(con, op: str, inputs: list[str], fmt: str) -> str:
-    """Run the op's load+compute SQL; return the name of the result table."""
+def _compute(con, op: str, inputs: list[str], fmt: str, nbatches: int = 1) -> str:
+    """Run the op's load+compute SQL; return the name of the result table.
+
+    ``nbatches`` > 1 processes the point/line-buffer side in that many batches
+    (partitioned by a generated row id) and accumulates results, so the heavy
+    overlays and the convex hull bound their peak disk-spill / memory to ~1/N of
+    the full operation. Batching is exact: each point's full result is computed
+    within its batch, and the union of batches equals the single-query result.
+    """
     if op == "buffer_point":
         con.execute(_load_sql("src", inputs[0], "postcode", fmt))
         con.execute(f"CREATE TABLE res AS SELECT postcode, "
@@ -62,15 +69,25 @@ def _compute(con, op: str, inputs: list[str], fmt: str) -> str:
     elif op in ("convexhull_pointbuf", "convexhull_linebuf",
                 "convexhull_polygonbuf"):
         con.execute(_load_sql("src", inputs[0], "row_number() OVER () id", fmt))
-        # Chunked hull-of-hulls (exact, since hull is associative). Chunk count
-        # scales with feature count to bound the per-chunk in-memory collection
-        # (~20k geometries/chunk), so the 9.26M-point layer does not OOM.
-        n = con.execute("SELECT COUNT(*) FROM src").fetchone()[0]
-        nchunks = max(64, n // 20000)
-        con.execute(f"CREATE TABLE res AS SELECT "
-                    f"ST_ConvexHull(ST_Collect(list(h))) geometry FROM "
-                    f"(SELECT ST_ConvexHull(ST_Collect(list(geometry))) h FROM src "
-                    f"GROUP BY (id % {nchunks}))")
+        # Hull-of-hulls (exact, since hull is associative). With nbatches>1 each
+        # partial hull is a separate query over 1/N of the rows, so the blocking
+        # list() aggregate never materializes all geometries at once (avoids OOM
+        # at 9.26M points). nbatches=1 keeps a single chunked query for small data.
+        if nbatches > 1:
+            con.execute("CREATE TABLE hulls (h GEOMETRY)")
+            for k in range(nbatches):
+                con.execute("INSERT INTO hulls SELECT "
+                            "ST_ConvexHull(ST_Collect(list(geometry))) FROM src "
+                            f"WHERE (id % {nbatches}) = {k}")
+            con.execute("CREATE TABLE res AS SELECT "
+                        "ST_ConvexHull(ST_Collect(list(h))) geometry FROM hulls")
+        else:
+            n = con.execute("SELECT COUNT(*) FROM src").fetchone()[0]
+            nchunks = max(64, n // 20000)
+            con.execute(f"CREATE TABLE res AS SELECT "
+                        f"ST_ConvexHull(ST_Collect(list(h))) geometry FROM "
+                        f"(SELECT ST_ConvexHull(ST_Collect(list(geometry))) h FROM src "
+                        f"GROUP BY (id % {nchunks}))")
     elif op == "dissolve_pointbuf":
         con.execute(_load_sql("src", inputs[0], "postcode", fmt))
         con.execute("CREATE TABLE res AS SELECT postcode, "
@@ -86,35 +103,45 @@ def _compute(con, op: str, inputs: list[str], fmt: str) -> str:
     elif op == "clip":
         con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode", fmt))
         con.execute(_load_sql("b", inputs[1], "", fmt))
-        con.execute("CREATE TABLE res AS SELECT any_value(postcode) postcode, "
-                    "ST_Union_Agg(ST_Intersection(a.geometry,b.geometry)) geometry "
-                    "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) GROUP BY a.id")
+        con.execute("CREATE TABLE res (postcode VARCHAR, geometry GEOMETRY)")
+        for k in range(nbatches):
+            con.execute("INSERT INTO res SELECT any_value(postcode), "
+                        "ST_Union_Agg(ST_Intersection(a.geometry,b.geometry)) "
+                        "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) "
+                        f"WHERE (a.id % {nbatches}) = {k} GROUP BY a.id")
     elif op == "difference":
         con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode", fmt))
         con.execute(_load_sql("b", inputs[1], "", fmt))
-        con.execute("CREATE TABLE ov AS SELECT a.id, "
-                    "ST_Union_Agg(ST_Intersection(a.geometry,b.geometry)) bgeom "
-                    "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) GROUP BY a.id")
-        con.execute("CREATE TABLE res AS SELECT a.postcode, "
-                    "CASE WHEN ov.bgeom IS NULL THEN a.geometry "
-                    "ELSE ST_Difference(a.geometry, ov.bgeom) END geometry "
-                    "FROM a LEFT JOIN ov USING(id) WHERE a.geometry IS NOT NULL")
+        con.execute("CREATE TABLE res (postcode VARCHAR, geometry GEOMETRY)")
+        for k in range(nbatches):
+            con.execute(
+                "INSERT INTO res WITH ov AS (SELECT a.id, "
+                "ST_Union_Agg(ST_Intersection(a.geometry,b.geometry)) bgeom "
+                "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) "
+                f"WHERE (a.id % {nbatches}) = {k} GROUP BY a.id) "
+                "SELECT a.postcode, CASE WHEN ov.bgeom IS NULL THEN a.geometry "
+                "ELSE ST_Difference(a.geometry, ov.bgeom) END "
+                f"FROM a LEFT JOIN ov USING(id) WHERE (a.id % {nbatches}) = {k}")
         con.execute("DELETE FROM res WHERE ST_IsEmpty(geometry)")
     elif op == "intersection":
-        con.execute(_load_sql("a", inputs[0], "postcode", fmt))
+        con.execute(_load_sql("a", inputs[0], "row_number() OVER () id, postcode", fmt))
         con.execute(_load_sql("b", inputs[1], "gme_naam", fmt))
-        con.execute("CREATE TABLE res AS SELECT postcode, gme_naam, g geometry FROM "
-                    "(SELECT a.postcode, b.gme_naam, "
-                    "ST_Intersection(a.geometry,b.geometry) g "
-                    "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry)) "
-                    "WHERE NOT ST_IsEmpty(g)")
+        con.execute("CREATE TABLE res (postcode VARCHAR, gme_naam VARCHAR, "
+                    "geometry GEOMETRY)")
+        for k in range(nbatches):
+            con.execute("INSERT INTO res SELECT postcode, gme_naam, g FROM "
+                        "(SELECT a.postcode, b.gme_naam, "
+                        "ST_Intersection(a.geometry,b.geometry) g "
+                        "FROM a JOIN b ON ST_Intersects(a.geometry,b.geometry) "
+                        f"WHERE (a.id % {nbatches}) = {k}) WHERE NOT ST_IsEmpty(g)")
     else:
         raise ValueError(f"unknown op: {op}")
     return "res"
 
 
 def run_op(op: str, region: str, fmt: str, inputs: list[str], out: str,
-           *, threads: int, memory_limit: str, tmp_dir: str | None = None) -> dict:
+           *, threads: int, memory_limit: str, tmp_dir: str | None = None,
+           nbatches: int = 1) -> dict:
     """Execute one operation with read/compute/write stage timing."""
     import duckdb
 
@@ -143,7 +170,7 @@ def run_op(op: str, region: str, fmt: str, inputs: list[str], out: str,
         with rec.stage("read"):
             pass  # DuckDB reads lazily inside the compute SQL (ST_Read)
         with rec.stage("compute"):
-            res_tbl = _compute(con, op, inputs, fmt)
+            res_tbl = _compute(con, op, inputs, fmt, nbatches)
             nrows = con.execute(f"SELECT COUNT(*) FROM {res_tbl}").fetchone()[0]
         with rec.stage("write"):
             if os.path.exists(out):
@@ -178,10 +205,12 @@ def main() -> None:
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--memory-limit", default="8GB")
     p.add_argument("--tmp-dir", default=None)
+    p.add_argument("--batches", type=int, default=1,
+                   help="batch the heavy ops into N parts to bound spill/memory")
     args = p.parse_args()
     res = run_op(args.op, args.region, args.fmt, args.inputs, args.out,
                  threads=args.threads, memory_limit=args.memory_limit,
-                 tmp_dir=args.tmp_dir)
+                 tmp_dir=args.tmp_dir, nbatches=args.batches)
     print(res.get("status"), "rows:", res.get("output_rows"), res.get("error", "")[:200])
     if res.get("status") != "ok":
         sys.exit(1)

@@ -74,7 +74,7 @@ def run_matrix(region: str, tools: list[str], fmts: list[str], *, reps: int,
                cloud_config: str, bench: bool, csv_path: Path,
                threads: int, memory_limit: str, tmp_dir: str,
                wait: float, monitor: float, sample_interval: float,
-               ops_filter: list[str] | None = None) -> int:
+               ops_filter: list[str] | None = None, batches: int = 1) -> int:
     """Run the op matrix; return the number of failed ops."""
     failures = 0
     ops = [(o, k) for o, k in OPS if not ops_filter or o in ops_filter]
@@ -91,7 +91,7 @@ def run_matrix(region: str, tools: list[str], fmts: list[str], *, reps: int,
                     if tool == "duckdb":
                         cmd += ["--threads", str(threads),
                                 "--memory-limit", memory_limit,
-                                "--tmp-dir", tmp_dir]
+                                "--tmp-dir", tmp_dir, "--batches", str(batches)]
                     label = f"{region}/{tool}/{fmt}/{op} r{rep}"
                     print(f"[exp-b] {label}", flush=True)
                     if bench:
@@ -135,6 +135,8 @@ def main() -> None:
     p.add_argument("--csv", default=str(_REPO / "results" / "raw" / "ops.csv"))
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--memory-limit", default="8GB")
+    p.add_argument("--batches", type=int, default=1,
+                   help="batch heavy DuckDB ops into N parts (bounds spill/memory)")
     p.add_argument("--tmp-dir", default=str(_REPO / "outputs" / "duckdb_tmp"))
     p.add_argument("--wait", type=float, default=2.0)
     p.add_argument("--monitor", type=float, default=2.0)
@@ -147,7 +149,7 @@ def main() -> None:
         csv_path=Path(args.csv), threads=args.threads,
         memory_limit=args.memory_limit, tmp_dir=args.tmp_dir,
         wait=args.wait, monitor=args.monitor, sample_interval=args.sample_interval,
-        ops_filter=args.ops.split(",") if args.ops else None,
+        ops_filter=args.ops.split(",") if args.ops else None, batches=args.batches,
     )
     print(f"\n=== Experiment B done: {failures} failed op(s) ===")
     sys.exit(1 if failures else 0)
