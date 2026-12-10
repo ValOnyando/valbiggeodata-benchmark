@@ -205,8 +205,8 @@ def fig_ops_nl(ops):
                     label="GeoPandas" if i == 0 else None)
             ax.text(gv, i - h / 2, f" {gv:.0f}", va="center", fontsize=7, color=TEXT2)
         else:
-            ax.text(1, i - h / 2, "  GeoPandas: memory-limited (OOM)",
-                    va="center", fontsize=7, color="#dc3c3d")
+            ax.text(1, i - h / 2, "  GeoPandas: did not complete "
+                    "(exceeded RAM+swap)", va="center", fontsize=7, color="#dc3c3d")
         ax.text(dv, i + h / 2, f" {dv:.0f}", va="center", fontsize=7, color=TEXT2)
     ax.set_yticks(list(y))
     ax.set_yticklabels(present, fontsize=8)
@@ -214,7 +214,8 @@ def fig_ops_nl(ops):
     ax.set_xscale("log")
     ax.set_xlabel("compute time (s, log scale)")
     ax.set_title("Netherlands op compute time: DuckDB vs GeoPandas "
-                 "(GeoPandas OOMs on the overlays)", fontsize=10.5, loc="left")
+                 "(GeoPandas exceeds RAM+swap on the overlays)", fontsize=10.5,
+                 loc="left")
     ax.legend(frameon=False, fontsize=9)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
