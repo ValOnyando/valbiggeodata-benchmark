@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this benchmark or its code, please cite it."
+title: "Benchmarking Geospatial Data Format and Geoprocessing Performance"
+abstract: >-
+  A reproducible benchmark of vector geospatial storage formats (GeoParquet,
+  GeoArrow/Arrow IPC, FlatGeobuf, Shapefile) and geoprocessing operations across
+  two engines (DuckDB + spatial, GeoPandas) and two region scales (Utrecht, the
+  Netherlands), with per-core CPU, memory and disk I/O measured via GeoBench.
+type: software
+authors:
+  - family-names: Onyando
+    given-names: Vallary
+    affiliation: "University of Twente, ITC"
+keywords:
+  - geospatial
+  - benchmark
+  - GeoParquet
+  - GeoArrow
+  - FlatGeobuf
+  - DuckDB
+  - GeoPandas
+  - scalability
+license: MIT
+version: "1.0"
+date-released: "2026-12-13"
+url: "https://github.com/ValOnyando/valbiggeodata-benchmark"

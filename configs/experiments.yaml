@@ -1,0 +1,153 @@
+# Experiment design (documentation; the authoritative config is src/convert.py all_configs()).
+experiment_a:
+  description: storage format matrix per layer per region
+  regions: [utrecht, netherlands]
+  layers: [point, line, polygon]
+  reps: {utrecht: 3, netherlands: 1}
+  read_patterns: [full, bbox, subset]
+  bbox: {utrecht: [5.10,52.08,5.14,52.10], netherlands: [4.85,52.35,4.95,52.40]}
+  configs:   # 21 total
+    - id: gpq_uncompressed
+      compression: None
+      row_group_size: 100000
+      order: original
+      fmt: geoparquet
+    - id: gpq_zstd1
+      compression: zstd
+      compression_level: 1
+      row_group_size: 100000
+      order: original
+      fmt: geoparquet
+    - id: gpq_zstd15
+      compression: zstd
+      compression_level: 15
+      row_group_size: 100000
+      order: original
+      fmt: geoparquet
+    - id: gpq_gzip1
+      compression: gzip
+      compression_level: 1
+      row_group_size: 100000
+      order: original
+      fmt: geoparquet
+    - id: gpq_gzip9
+      compression: gzip
+      compression_level: 9
+      row_group_size: 100000
+      order: original
+      fmt: geoparquet
+    - id: gpq_rg10k_original
+      compression: zstd
+      compression_level: 1
+      row_group_size: 10000
+      order: original
+      fmt: geoparquet
+    - id: gpq_rg10k_hilbert
+      compression: zstd
+      compression_level: 1
+      row_group_size: 10000
+      order: hilbert
+      fmt: geoparquet
+    - id: gpq_rg500k_original
+      compression: zstd
+      compression_level: 1
+      row_group_size: 500000
+      order: original
+      fmt: geoparquet
+    - id: gpq_rg500k_hilbert
+      compression: zstd
+      compression_level: 1
+      row_group_size: 500000
+      order: hilbert
+      fmt: geoparquet
+    - id: gpq_bbox
+      compression: zstd
+      compression_level: 1
+      row_group_size: 100000
+      order: original
+      write_covering_bbox: True
+      fmt: geoparquet
+    - id: ga_uncompressed
+      compression: uncompressed
+      chunksize: 100000
+      order: original
+      fmt: geoarrow
+    - id: ga_lz41
+      compression: lz4
+      compression_level: 1
+      chunksize: 100000
+      order: original
+      fmt: geoarrow
+    - id: ga_lz412
+      compression: lz4
+      compression_level: 12
+      chunksize: 100000
+      order: original
+      fmt: geoarrow
+    - id: ga_zstd1
+      compression: zstd
+      compression_level: 1
+      chunksize: 100000
+      order: original
+      fmt: geoarrow
+    - id: ga_zstd15
+      compression: zstd
+      compression_level: 15
+      chunksize: 100000
+      order: original
+      fmt: geoarrow
+    - id: ga_rb10k_original
+      compression: zstd
+      compression_level: 1
+      chunksize: 10000
+      order: original
+      fmt: geoarrow
+    - id: ga_rb10k_hilbert
+      compression: zstd
+      compression_level: 1
+      chunksize: 10000
+      order: hilbert
+      fmt: geoarrow
+    - id: ga_rb500k_original
+      compression: zstd
+      compression_level: 1
+      chunksize: 500000
+      order: original
+      fmt: geoarrow
+    - id: ga_rb500k_hilbert
+      compression: zstd
+      compression_level: 1
+      chunksize: 500000
+      order: hilbert
+      fmt: geoarrow
+    - id: fgb_index
+      fmt: flatgeobuf
+      spatial_index: YES
+      order: original
+    - id: fgb_noindex
+      fmt: flatgeobuf
+      spatial_index: NO
+      order: original
+
+experiment_b:
+  description: 12 geoprocessing ops x 2 tools x 2 formats x 2 regions
+  tools: [duckdb, geopandas]
+  formats: [shapefile, geoparquet]   # geoparquet config = gpq_zstd1 (best cloud, chosen in Exp A)
+  reps: {utrecht: 3, netherlands: 1}
+  buffer: {distance_deg: 0.0001, quad_segments: 8}   # identical in both tools (GEOS)
+  duckdb: {threads: 4, memory_limit: 8GB, batches_nl_overlays: 16, spill: outputs/duckdb_tmp}
+  dissolve_keys: {point: postcode, line: gme_naam, polygon: Hoofdgroep}
+  ops:
+    - buffer_point
+    - buffer_line
+    - buffer_polygon
+    - convexhull_pointbuf
+    - convexhull_linebuf
+    - convexhull_polygonbuf
+    - dissolve_pointbuf
+    - dissolve_linebuf
+    - dissolve_polygon
+    - clip            # per point buffer: union of intersections with line buffers (point attrs)
+    - difference      # point buffer minus union of intersecting line buffers; non-overlapping kept
+    - intersection    # pairwise point-buffer x line-buffer pieces, both attrs, empties dropped
+  validation: {metric: [feature_count, total_area], rel_tolerance: 1.0e-6}
