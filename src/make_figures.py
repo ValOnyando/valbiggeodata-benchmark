@@ -265,6 +265,99 @@ def fig_scaling(ops):
     plt.close(fig)
 
 
+def fig_memory(ops):
+    """Netherlands peak process RSS by op, DuckDB vs GeoPandas, vs the RAM ceiling."""
+    order = ["buffer_point", "buffer_line", "buffer_polygon",
+             "convexhull_pointbuf", "dissolve_pointbuf", "dissolve_linebuf",
+             "dissolve_polygon", "clip", "difference", "intersection"]
+
+    def rss(op, tool):
+        v = [_f(r["peak_rss_mb"]) for r in ops if r["region"] == "netherlands"
+             and r["fmt"] == "geoparquet" and r["op"] == op and r["tool"] == tool
+             and r["status"] == "ok" and _f(r["peak_rss_mb"])]
+        return max(v) / 1000 if v else None
+
+    present = [op for op in order if rss(op, "duckdb") or rss(op, "geopandas")]
+    if not present:
+        return
+    fig, ax = plt.subplots(figsize=(8, 5.2))
+    h = 0.38
+    for i, op in enumerate(present):
+        d, g = rss(op, "duckdb"), rss(op, "geopandas")
+        if d:
+            ax.barh(i + h / 2, d, height=h, color=BLUE,
+                    label="DuckDB" if i == 0 else None)
+        gov = op in ("clip", "difference", "intersection")
+        if g:
+            ax.barh(i - h / 2, g, height=h, color=ORANGE,
+                    label="GeoPandas" if i == 0 else None)
+        elif gov:
+            ax.text(0.2, i - h / 2, "  GeoPandas: exceeded RAM+swap (no result)",
+                    va="center", fontsize=7, color="#dc3c3d")
+    ax.axvline(11.7, color=TEXT2, ls="--", lw=1)
+    ax.text(11.7, len(present) - 0.4, " 11.7 GB RAM", fontsize=7, color=TEXT2,
+            ha="left", va="top")
+    ax.set_yticks(range(len(present)))
+    ax.set_yticklabels(present, fontsize=8)
+    ax.invert_yaxis()
+    ax.set_xlabel("peak process RSS (GB)")
+    ax.set_title("Netherlands peak memory by op: both tools hit the RAM ceiling; "
+                 "DuckDB spills to disk & completes", fontsize=10, loc="left")
+    ax.legend(frameon=False, fontsize=9)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    fig.tight_layout()
+    fig.savefig(_FIG / "07_memory_nl.png")
+    plt.close(fig)
+
+
+def fig_validation():
+    """Cross-tool area agreement vs the 1e-6 tolerance (Utrecht + Netherlands)."""
+    pts = []  # (label, area_rel_diff)
+    vcsv = _REPO / "results" / "validation.csv"
+    if vcsv.exists():
+        for r in csv.DictReader(open(vcsv)):
+            if r.get("tool") == "duckdb" and r.get("fmt") == "geoparquet" \
+                    and r.get("area_rel_diff") not in (None, ""):
+                d = _f(r["area_rel_diff"])
+                if d is not None:
+                    pts.append(("UT " + r["op"], max(d, 1e-18)))
+    vnl = _REPO / "results" / "validation_nl.csv"
+    if vnl.exists():
+        for r in csv.DictReader(open(vnl)):
+            if r.get("area_rel_diff") not in (None, ""):
+                d = _f(r["area_rel_diff"])
+                if d is not None:
+                    pts.append(("NL " + r["op"], max(d, 1e-18)))
+    if not pts:
+        return
+    fig, ax = plt.subplots(figsize=(8, max(4, 0.26 * len(pts))))
+    labs = [p[0] for p in pts]
+    vals = [p[1] for p in pts]
+    ax.scatter(vals, range(len(pts)), color=GREEN, s=18, zorder=3)
+    ax.axvline(1e-6, color="#dc3c3d", ls="--", lw=1.2)
+    ax.text(1e-6, len(pts), " tolerance 1e-6", color="#dc3c3d", fontsize=8,
+            ha="left", va="bottom")
+    ax.set_xscale("log")
+    ax.set_xlim(1e-18, 1e-4)
+    ax.set_yticks(range(len(pts)))
+    ax.set_yticklabels(labs, fontsize=6)
+    ax.invert_yaxis()
+    ax.set_xlabel("total-area relative difference, DuckDB vs GeoPandas (log)")
+    ax.set_title("Validation: DuckDB vs GeoPandas total-area agreement, all far "
+                 "below 1e-6 (Utrecht 48/48 + NL 6/6 pass)", fontsize=9.5,
+                 loc="left")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    fig.tight_layout()
+    fig.savefig(_FIG / "08_validation.png")
+    plt.close(fig)
+
+
 def fig_percore():
     """Per-core CPU timeline of the NL point load-once conversion."""
     src = _REPO / "results/geobench/convert_once/netherlands_point/result.json"
@@ -337,6 +430,8 @@ def main():
     fig_ops_utrecht(ops)
     fig_ops_nl(ops)
     fig_scaling(ops)
+    fig_memory(ops)
+    fig_validation()
     fig_percore()
     made = sorted(p.name for p in _FIG.glob("*.png"))
     print(f"figures in {_FIG}:")
