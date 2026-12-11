@@ -16,24 +16,35 @@ custom aggregator over its raw output.
 pixi install                      # pinned environment (pixi.lock)
 bash scripts/download_data.sh     # fetch + MD5-verify the source data
 pixi run python src/sysinfo.py    # record environment provenance
-# Experiment A (storage/access) for Utrecht:
+# Experiment A (storage/access):
 pixi run python src/run_experiment_a.py --region utrecht --reps 3 --shapefile-baseline
-# Experiment B (geoprocessing) correctness + timing for Utrecht:
-pixi run python src/run_experiment_b.py --region utrecht --bench
-pixi run python src/validate.py
+pixi run python src/run_experiment_a.py --region netherlands --reps 1 --load-once --shapefile-baseline
+# Experiment B (geoprocessing) correctness + timing:
+pixi run python src/run_experiment_b.py --region utrecht --bench         # 12 ops x 2 tools x 2 formats x 3 reps
+pixi run python src/run_experiment_b.py --region netherlands --tools duckdb --fmts geoparquet --bench \
+    --threads 4 --memory-limit 8GB --batches 16                          # NL overlays need batching
+pixi run python src/validate.py            # Utrecht cross-tool/format
+pixi run python src/validate_nl.py         # Netherlands (in-engine, low memory)
+# Figures + notebook:
+pixi run python src/make_figures.py        # -> report/figures/*.png
+pixi run jupyter nbconvert --to notebook --execute notebooks/analysis.ipynb
 ```
 
 ## Repository layout
 
 ```
-src/   sysinfo.py data_summary.py harness.py
-       convert.py read_bench.py run_experiment_a.py        # Experiment A
-       ops_duckdb.py ops_geopandas.py run_experiment_b.py validate.py  # Experiment B
+src/   sysinfo.py data_summary.py harness.py make_figures.py
+       convert.py read_bench.py run_experiment_a.py             # Experiment A
+       ops_duckdb.py ops_geopandas.py run_experiment_b.py       # Experiment B
+       validate.py validate_nl.py                               # correctness
+scripts/  download_data.sh  reclaim_space.sh  reclaim_space_windows.ps1
 results/raw/*.csv        append-only result rows (convert, read, ops)
 results/geobench/        raw GeoBench JSON per run (gitignored)
-results/validation.csv   cross-tool/format correctness
+results/validation*.csv  cross-tool/format correctness (Utrecht + NL)
+report/FINDINGS.md       full results pack;  report/figures/*.png  (8 figures)
+notebooks/analysis.ipynb loads CSVs, builds tables, renders figures
 data/converted/          converted format matrix (gitignored)
-reference/girgin2026/    lecturer reference case study
+reference/               girgin2026 case study; pilot/ DuckDB SQL reference
 ```
 
 ## Environment / hardware
@@ -104,6 +115,24 @@ recorded. Semantics are identical across tools (verified by `validate.py`:
 feature count + total area, relative tolerance 1e-6); buffer vertex counts match
 exactly (both use GEOS). The memory-efficient overlay formulation
 (`ST_Intersection` first, then `ST_Union_Agg`) is used for clip/difference.
+
+**Results.** Correctness: Utrecht **48/48** and Netherlands **6/6** cross-tool
+checks pass (area rel diff ≤ 2.2e-14). Timing (Utrecht, GeoParquet, median of 3):
+**DuckDB is 2.5–3× faster on the heavy ops** (dissolve 3.0×, clip 3.1×,
+difference 2.6×) via multithreading; comparable on trivial ops. At Netherlands
+scale **DuckDB completes all 12 ops** (via disk spill + batching), while
+**GeoPandas completes 9/12** — the three pairwise overlays exceed RAM+swap
+(single-threaded, no spill). The pairwise overlays scale far worse than linearly
+(clip ~126× from Utrecht to NL for 13.5× the data). **Shapefile** hits its **4 GB
+file-size limit** on large outputs (NL `buffer_point` and the point-chain +
+overlays fail to write; small-output ops fit). GeoParquet has no such limit.
+These resource/format limits are recorded as result rows.
+
+Full numbers, figures and analysis: **`report/FINDINGS.md`**, the 8 figures in
+**`report/figures/`**, and **`notebooks/analysis.ipynb`** (runs end-to-end from
+the CSVs). The heaviest NL overlays use `run_experiment_b.py --batches 16`
+(bounds DuckDB spill to ~1/N; exact — the union of batches equals the single
+query).
 
 ## Measurement, provenance, limitations
 
