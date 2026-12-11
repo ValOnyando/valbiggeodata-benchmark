@@ -31,6 +31,9 @@ ipykernel = "*"
 # Optional profilers (Experiment B extras, if time allows)
 line_profiler = "*"
 
+# Desktop-GIS third tool (Experiment B subset: buffer/convexhull/dissolve via qgis_process)
+qgis = ">=3.34"
+
 [pypi-dependencies]
 # GeoBench is the lecturer's group monitor (github.com/ITC-CRIB/geobench).
 # NB: the PyPI package named "geobench" is a DIFFERENT project (ServiceNow

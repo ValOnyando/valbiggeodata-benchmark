@@ -26,7 +26,8 @@ from harness import run_benchmarked  # noqa: E402
 
 _EXT = {"geoparquet": "parquet", "geoarrow": "arrow", "flatgeobuf": "fgb",
         "shapefile": "shp"}
-_OPS_MODULE = {"duckdb": "ops_duckdb.py", "geopandas": "ops_geopandas.py"}
+_OPS_MODULE = {"duckdb": "ops_duckdb.py", "geopandas": "ops_geopandas.py",
+               "qgis": "ops_qgis.py"}
 
 # op -> input keys ('src:<layer>' = source layer in the format under test;
 # 'op:<name>' = a prior op's output)
