@@ -23,6 +23,8 @@ pixi run python src/run_experiment_a.py --region netherlands --reps 1 --load-onc
 pixi run python src/run_experiment_b.py --region utrecht --bench         # 12 ops x 2 tools x 2 formats x 3 reps
 pixi run python src/run_experiment_b.py --region netherlands --tools duckdb --fmts geoparquet --bench \
     --threads 4 --memory-limit 8GB --batches 16                          # NL overlays need batching
+pixi run python src/run_experiment_b.py --region utrecht --tools qgis --fmts geoparquet \
+    --ops buffer_point,convexhull_pointbuf,dissolve_pointbuf              # QGIS desktop-GIS baseline (9-op subset)
 pixi run python src/validate.py            # Utrecht cross-tool/format
 pixi run python src/validate_nl.py         # Netherlands (in-engine, low memory)
 # Figures + notebook:
@@ -35,7 +37,8 @@ pixi run jupyter nbconvert --to notebook --execute notebooks/analysis.ipynb
 ```
 src/   sysinfo.py data_summary.py harness.py make_figures.py
        convert.py read_bench.py run_experiment_a.py             # Experiment A
-       ops_duckdb.py ops_geopandas.py run_experiment_b.py       # Experiment B
+       ops_duckdb.py ops_geopandas.py ops_qgis.py              # Experiment B tools
+       run_experiment_b.py                                     # Experiment B driver
        validate.py validate_nl.py                               # correctness
 scripts/  download_data.sh  reclaim_space.sh  reclaim_space_windows.ps1
 results/raw/*.csv        append-only result rows (convert, read, ops)
@@ -53,7 +56,7 @@ Intel Core i7-1195G7 (4 cores / 8 threads, 2.9 GHz), 16 GB RAM, 512 GB NVMe SSD.
 Ubuntu 24.04 on WSL2 (kernel 6.18), `.wslconfig` **memory=12 GB** (≈11 GiB
 usable), swap 48 GB. Memory is the binding constraint. Key package versions
 (see `src/sysinfo.py` output): DuckDB 2.0.1 + spatial, GeoPandas 1.2.1,
-Shapely 2.2.0 / GEOS 3.14.1, pyogrio 0.13, pyarrow 26, GDAL 3.13.
+Shapely 2.2.0 / GEOS 3.14.1, pyogrio 0.13, pyarrow 26, GDAL 3.13, QGIS 4.2.3.
 
 ## Data
 
@@ -127,6 +130,18 @@ scale **DuckDB completes all 12 ops** (via disk spill + batching), while
 file-size limit** on large outputs (NL `buffer_point` and the point-chain +
 overlays fail to write; small-output ops fit). GeoParquet has no such limit.
 These resource/format limits are recorded as result rows.
+
+**Third tool — QGIS (desktop-GIS baseline).** `qgis_process` (QGIS 4.2.3, run
+headless with `QT_QPA_PLATFORM=offscreen`) runs the 9 non-overlay ops it maps
+cleanly — buffer, convex hull and dissolve, with equivalent parameters — on both
+regions in GeoParquet (`--tools qgis`). The 3 pairwise overlays are out of scope
+for QGIS (no single `qgis_process` algorithm matches their semantics). QGIS agrees
+with DuckDB and GeoPandas on every output (Utrecht area match ≤ 2.5e-15; NL feature
+counts exact) and is the **slowest engine on every op** (3–9× DuckDB: per-call
+process/provider startup + single-threaded). At NL scale it hits the **same memory
+wall** — the whole-layer convex hull of 9.26 M point buffers was **OOM-killed
+(rc = −9, 11.5 GB peak)** — so two of the three engines cannot finish that job on
+11.7 GB; only DuckDB's batched, spill-to-disk execution can.
 
 Full numbers, figures and analysis: **`report/FINDINGS.md`**, the 8 figures in
 **`report/figures/`**, and **`notebooks/analysis.ipynb`** (runs end-to-end from

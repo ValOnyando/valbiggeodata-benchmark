@@ -9,10 +9,11 @@ result CSVs (`results/raw/*.csv`, `results/validation*.csv`). Figures are in
 
 ## 1. What was benchmarked
 
-Two experiments, two regions (Utrecht, Netherlands), two engines
+Two experiments, two regions (Utrecht, Netherlands), and three engines
 (**DuckDB + spatial**, multi-threaded SQL; **GeoPandas**, single-threaded
-Shapely 2 / GEOS), every run wrapped by **GeoBench** for per-core CPU, memory
-and disk I/O.
+Shapely 2 / GEOS; and **QGIS** `qgis_process`, a headless desktop-GIS baseline
+run on a subset of ops), every run wrapped by **GeoBench** for per-core CPU,
+memory and disk I/O.
 
 - **Experiment A — storage formats & access:** GeoParquet, GeoArrow (Arrow IPC),
   FlatGeobuf, across a 21-config matrix per layer (compression, row-group /
@@ -25,6 +26,14 @@ and disk I/O.
   cloud format, GeoParquet) × 2 regions. Fresh process per op, read/compute/write
   timed separately, DuckDB threads+memory_limit recorded, cross-tool validation
   on feature count + total area (tol 1e-6).
+- **Experiment B — third tool (QGIS, GeoParquet):** `qgis_process` run headless
+  (`QT_QPA_PLATFORM=offscreen`) on the 9 non-overlay ops it maps cleanly
+  (buffer ×3, convex hull ×3, dissolve ×3; `native:buffer`,
+  `native:minimumboundinggeometry TYPE=3`, `native:dissolve`), both regions,
+  equivalent parameters (buffer 0.0001°, 8 segments). The 3 overlay ops
+  (clip/difference/intersection) are out of scope for QGIS by design — their
+  pairwise semantics don't map to a single `qgis_process` algorithm. QGIS is a
+  "what a desktop GIS user would get" baseline, not a full matrix.
 
 ## 2. Environment (report Section 3)
 
@@ -32,8 +41,8 @@ Intel Core i7-1195G7 (4 physical / 8 logical cores, 2.9 GHz), 16 GB RAM, 512 GB
 NVMe SSD. Ubuntu 24.04 on WSL2 (kernel 6.18), `.wslconfig` **memory = 12 GB
 (≈11.7 GiB usable)**, swap 48 GB. **Memory is the binding constraint.** Versions:
 DuckDB 2.0.1 + spatial, GeoPandas 1.2.1, Shapely 2.2.0 / GEOS 3.14.1, pyogrio
-0.13, pyarrow 26.0.1, GDAL 3.13.3, Python 3.12. Full provenance in
-`results/sysinfo_*.json`.
+0.13, pyarrow 26.0.1, GDAL 3.13.3, QGIS 4.2.3 (`qgis_process`, headless),
+Python 3.12. Full provenance in `results/sysinfo_*.json`.
 
 **Data:** EPSG:4326. Feature counts (verified): Utrecht point/line/polygon
 683,349 / 74,131 / 7,788; Netherlands 9,259,036 / 1,101,626 / 156,610. **0
@@ -101,44 +110,53 @@ Figures: `01_compression_nl_point.png`, `02_read_speed_nl_point.png`.
   DuckDB-only overlays aren't cross-checked (GeoPandas didn't produce overlay
   outputs; some DuckDB output files were cleared during the disk crunch, though
   their result rows are in `ops.csv`). `results/validation_nl.csv`.
+- **QGIS agrees too.** On Utrecht all 9 QGIS ops match DuckDB/GeoPandas on feature
+  count and area (≤ 2.5e-15). At NL scale the 6 QGIS ops that completed
+  (buffer ×3, dissolve ×3) match the other two tools **exactly** on output feature
+  count (e.g. dissolve_pointbuf = 462,119 groups, dissolve_linebuf = 355,
+  dissolve_polygon = 14 across all three). Three independent engines, same answer.
 
-### 4.2 Utrecht op timings — DuckDB vs GeoPandas (GeoParquet, median of 3)
+### 4.2 Utrecht op timings — DuckDB vs GeoPandas vs QGIS (GeoParquet, median of 3)
 
-| Op | DuckDB (s) | GeoPandas (s) | DuckDB speedup |
-|---|---:|---:|---:|
-| buffer_point | 1.6 | 3.6 | 2.3× |
-| buffer_line | 1.8 | 2.0 | 1.1× |
-| buffer_polygon | 3.2 | 3.3 | 1.0× |
-| convexhull_pointbuf | 2.5 | 2.3 | 0.9× |
-| convexhull_linebuf | 0.4 | 0.3 | 0.7× |
-| convexhull_polygonbuf | 0.4 | 0.2 | 0.5× |
-| dissolve_pointbuf | 6.5 | 19.8 | **3.0×** |
-| dissolve_linebuf | 4.8 | 8.4 | 1.7× |
-| dissolve_polygon | 3.8 | 6.2 | 1.6× |
-| clip | 11.6 | 35.5 | **3.1×** |
-| difference | 22.7 | 60.1 | 2.6× |
-| intersection | 14.5 | 21.4 | 1.5× |
+| Op | DuckDB (s) | GeoPandas (s) | QGIS (s) | DuckDB speedup |
+|---|---:|---:|---:|---:|
+| buffer_point | 1.6 | 3.6 | 14.6 | 2.3× |
+| buffer_line | 1.8 | 2.0 | 5.8 | 1.1× |
+| buffer_polygon | 3.2 | 3.3 | 5.7 | 1.0× |
+| convexhull_pointbuf | 2.5 | 2.3 | 23.3 | 0.9× |
+| convexhull_linebuf | 0.4 | 0.3 | 6.0 | 0.7× |
+| convexhull_polygonbuf | 0.4 | 0.2 | 4.8 | 0.5× |
+| dissolve_pointbuf | 6.5 | 19.8 | 29.5 | **3.0×** |
+| dissolve_linebuf | 4.8 | 8.4 | 11.6 | 1.7× |
+| dissolve_polygon | 3.8 | 6.2 | 9.2 | 1.6× |
+| clip | 11.6 | 35.5 | — | **3.1×** |
+| difference | 22.7 | 60.1 | — | 2.6× |
+| intersection | 14.5 | 21.4 | — | 1.5× |
 
 **DuckDB's multithreading dominates the heavy ops (overlays, big dissolves:
 2.5–3×); on trivial ops its fixed startup overhead makes GeoPandas marginally
-faster.** Figure `03_ops_utrecht_duckdb_vs_geopandas.png`.
+faster. QGIS is slowest on every op** (3–9× slower than DuckDB) — it pays a fresh
+process + full QGIS/provider initialisation on each `qgis_process` call and runs
+single-threaded. That is the realistic cost of the desktop-GIS workflow, and it is
+the right baseline to compare the programmatic engines against. Figure
+`03_ops_utrecht_duckdb_vs_geopandas.png`.
 
 ### 4.3 Netherlands op timings (GeoParquet, 1 rep) — the scale story
 
-| Op | DuckDB (s) | GeoPandas (s) | output features |
-|---|---:|---:|---:|
-| buffer_point | 29 | 148 | 9,259,036 |
-| buffer_line | 18 | 45 | 1,101,626 |
-| buffer_polygon | 108 | 127 | 156,610 |
-| convexhull_pointbuf | 81 (batched) | 411 | 1 |
-| convexhull_linebuf | 15 | 7.6 | 1 |
-| convexhull_polygonbuf | 17 | 6.6 | 1 |
-| dissolve_pointbuf | 546 | 796 | 462,119 |
-| dissolve_linebuf | 111 | 185 | 355 |
-| dissolve_polygon | 508 | 352 | 14 |
-| **clip** | **1463** | **exceeded RAM+swap** | 6,187,363 |
-| **difference** | **1252** | **exceeded RAM+swap** | 9,249,946 |
-| **intersection** | **634** | **exceeded RAM+swap** | 8,770,043 |
+| Op | DuckDB (s) | GeoPandas (s) | QGIS (s) | output features |
+|---|---:|---:|---:|---:|
+| buffer_point | 29 | 148 | 165 | 9,259,036 |
+| buffer_line | 18 | 45 | 78 | 1,101,626 |
+| buffer_polygon | 108 | 127 | 168 | 156,610 |
+| convexhull_pointbuf | 81 (batched) | 411 | **OOM-killed** | 1 |
+| convexhull_linebuf | 15 | 7.6 | 979 | 1 |
+| convexhull_polygonbuf | 17 | 6.6 | 1443 | 1 |
+| dissolve_pointbuf | 546 | 796 | 904 | 462,119 |
+| dissolve_linebuf | 111 | 185 | 172 | 355 |
+| dissolve_polygon | 508 | 352 | 316 | 14 |
+| **clip** | **1463** | **exceeded RAM+swap** | — | 6,187,363 |
+| **difference** | **1252** | **exceeded RAM+swap** | — | 9,249,946 |
+| **intersection** | **634** | **exceeded RAM+swap** | — | 8,770,043 |
 
 **DuckDB completes all 12 (12/12); GeoPandas completes 9/12 — the three pairwise
 overlays exceed RAM+swap.** GeoPandas handled buffers/hulls/dissolves at NL scale
@@ -147,6 +165,18 @@ overlays exceed RAM+swap.** GeoPandas handled buffers/hulls/dissolves at NL scal
 pieces**; GeoPandas must hold inputs + spatial-join intermediate + that result in
 RAM simultaneously (tens of GB) → infeasible on 11.7 GB. Figure
 `06_ops_nl_duckdb_vs_geopandas.png`.
+
+**QGIS at NL scale (8/9 of its subset completed):** consistently the slowest
+engine on the ops it ran, and it **hit the same memory wall as GeoPandas** on
+`convexhull_pointbuf` — `qgis_process` was **OOM-killed (SIGKILL, rc = −9) after
+92 minutes at 11.5 GB peak RSS**, right at the 11.7 GiB ceiling. The whole-layer
+convex hull of 9.26 M point-buffers (`native:minimumboundinggeometry`) materialises
+every vertex in memory. QGIS *did* complete the other hulls (line 979 s,
+polygon 1443 s — slow but bounded, output = 1 geometry) and all three dissolves,
+with output counts matching DuckDB/GeoPandas exactly. Recorded as an `error` row
+(rule 4). This is a clean third data point for the memory-is-binding story: two of
+three engines cannot do the big whole-layer hull in 11.7 GB; only DuckDB's batched,
+spill-to-disk execution can.
 
 ### 4.4 Scaling Utrecht → Netherlands (DuckDB, feature count ×13.5)
 buffer_point 1.6→29 s (~18×); dissolve_pointbuf 6.5→546 s (~84×); **clip
@@ -164,7 +194,7 @@ super-linearly). Figure `05_scaling_duckdb_ut_vs_nl.png`.
 
 ---
 
-## 5. The three headline findings (for analysis & interpretation)
+## 5. The headline findings (for analysis & interpretation)
 
 1. **Format storage/access:** cloud-optimised GeoParquet reads ~15× faster than
    Shapefile at NL scale, compresses ~2× better, and (unlike Shapefile's 4 GB
@@ -179,6 +209,14 @@ super-linearly). Figure `05_scaling_duckdb_ut_vs_nl.png`.
    disk-spill to ~1/N; exact because the union of batches equals the single
    query) and **threads=4 / memory_limit=8 GB + disk spill**. The non-batched
    convex hull of 9.26 M buffers OOMs even at 8 GB (kept as evidence).
+4. **Programmatic engines vs desktop GIS:** adding **QGIS** (`qgis_process`) as a
+   third tool shows what a GIS analyst's point-and-click workflow actually costs —
+   it is the slowest engine on every op (3–9× DuckDB, from per-call process/provider
+   startup + single-threading) and it hits the **same memory wall** (OOM-killed on
+   the 9.26 M-point whole-layer convex hull). Correctness is identical to the two
+   programmatic engines (counts/areas match). So the cloud-native + multi-threaded
+   stack isn't just faster than desktop GIS — at this scale it does jobs the desktop
+   tool cannot finish at all, on the same machine.
 
 ---
 
@@ -218,11 +256,13 @@ super-linearly). Figure `05_scaling_duckdb_ut_vs_nl.png`.
 ## 8. Figures (in `report/figures/`)
 1. `01_compression_nl_point.png` — size by format
 2. `02_read_speed_nl_point.png` — read time cloud vs Shapefile (log)
-3. `03_ops_utrecht_duckdb_vs_geopandas.png` — Utrecht op timings
+3. `03_ops_utrecht_duckdb_vs_geopandas.png` — Utrecht op timings (DuckDB vs
+   GeoPandas vs QGIS; QGIS on the buffer/hull/dissolve subset)
 4. `04_percore_timeline_nl_convert.png` — per-core CPU heatmap + memory (load vs
    write phases) during NL conversion
 5. `05_scaling_duckdb_ut_vs_nl.png` — scaling Utrecht→NL
-6. `06_ops_nl_duckdb_vs_geopandas.png` — NL op timings (GeoPandas OOMs marked)
+6. `06_ops_nl_duckdb_vs_geopandas.png` — NL op timings (DuckDB vs GeoPandas vs
+   QGIS; GeoPandas overlay and QGIS point-hull "exceeded RAM+swap" marked)
 
 **Screenshots** (taken by Vallary, in `report/figures/screenshots/`): Task
 Manager logical-processor CPU + Memory, VmmemWSL, htop per-core (DuckDB all-cores

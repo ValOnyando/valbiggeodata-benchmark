@@ -146,23 +146,28 @@ def fig_ops_utrecht(ops):
     present = [op for op in order if med(op, "duckdb") and med(op, "geopandas")]
     if not present:
         return
-    fig, ax = plt.subplots(figsize=(8, 5.5))
+    fig, ax = plt.subplots(figsize=(8, 6))
     y = range(len(present))
-    h = 0.38
-    d = [med(op, "duckdb") for op in present]
-    g = [med(op, "geopandas") for op in present]
-    ax.barh([i + h / 2 for i in y], d, height=h, color=BLUE, label="DuckDB")
-    ax.barh([i - h / 2 for i in y], g, height=h, color=ORANGE, label="GeoPandas")
-    for i, (dv, gv) in enumerate(zip(d, g)):
-        ax.text(dv, i + h / 2, f" {dv:.1f}", va="center", fontsize=7, color=TEXT2)
-        ax.text(gv, i - h / 2, f" {gv:.1f}", va="center", fontsize=7, color=TEXT2)
+    h = 0.26
+    tools = [("duckdb", BLUE, "DuckDB", h), ("geopandas", ORANGE, "GeoPandas", 0),
+             ("qgis", AQUA, "QGIS (buffer/hull/dissolve)", -h)]
+    for tool, col, lab, off in tools:
+        ys, xs = [], []
+        for i, op in enumerate(present):
+            v = med(op, tool)
+            if v:
+                ys.append(i + off)
+                xs.append(v)
+                ax.text(v, i + off, f" {v:.1f}", va="center", fontsize=6, color=TEXT2)
+        if xs:
+            ax.barh(ys, xs, height=h * 0.92, color=col, label=lab)
     ax.set_yticks(list(y))
     ax.set_yticklabels(present, fontsize=8)
     ax.invert_yaxis()
     ax.set_xlabel("compute time (s)")
-    ax.set_title("Utrecht op compute time: DuckDB vs GeoPandas "
-                 "(GeoParquet, 3-rep median)", fontsize=10.5, loc="left")
-    ax.legend(frameon=False, fontsize=9)
+    ax.set_title("Utrecht op compute time: DuckDB vs GeoPandas vs QGIS "
+                 "(GeoParquet, median)", fontsize=10.5, loc="left")
+    ax.legend(frameon=False, fontsize=8)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="x", color=GRID, linewidth=0.8)
@@ -173,7 +178,11 @@ def fig_ops_utrecht(ops):
 
 
 def fig_ops_nl(ops):
-    """Netherlands op compute time, DuckDB vs GeoPandas (GeoPandas OOMs marked)."""
+    """Netherlands op compute time, DuckDB vs GeoPandas vs QGIS.
+
+    GeoPandas overlays that exceeded RAM+swap are marked; QGIS covers the
+    buffer/convex-hull/dissolve subset only (no overlays by design).
+    """
     order = ["buffer_point", "buffer_line", "buffer_polygon",
              "convexhull_pointbuf", "convexhull_linebuf", "convexhull_polygonbuf",
              "dissolve_pointbuf", "dissolve_linebuf", "dissolve_polygon",
@@ -192,29 +201,36 @@ def fig_ops_nl(ops):
     present = [op for op in order if val(op, "duckdb")[1] == "ok"]
     if not present:
         return
-    fig, ax = plt.subplots(figsize=(8, 5.5))
+    fig, ax = plt.subplots(figsize=(8.4, 6))
     y = range(len(present))
-    h = 0.38
+    h = 0.26
+    ax.set_xscale("log")
+    ax.set_xlim(5, 2500)                      # fixed so "did not complete" text sits inside
+    xanno = 5.6                               # just right of the left spine
+    # (tool, colour, legend label, vertical offset in units of h)
+    series = [("duckdb", BLUE, "DuckDB", 1),
+              ("geopandas", ORANGE, "GeoPandas", 0),
+              ("qgis", AQUA, "QGIS (buffer/hull/dissolve)", -1)]
     for i, op in enumerate(present):
-        dv, _ = val(op, "duckdb")
-        gv, gstatus = val(op, "geopandas")
-        ax.barh(i + h / 2, dv, height=h, color=BLUE,
-                label="DuckDB" if i == 0 else None)
-        if gstatus == "ok":
-            ax.barh(i - h / 2, gv, height=h, color=ORANGE,
-                    label="GeoPandas" if i == 0 else None)
-            ax.text(gv, i - h / 2, f" {gv:.0f}", va="center", fontsize=7, color=TEXT2)
-        else:
-            ax.text(1, i - h / 2, "  GeoPandas: did not complete "
-                    "(exceeded RAM+swap)", va="center", fontsize=7, color="#dc3c3d")
-        ax.text(dv, i + h / 2, f" {dv:.0f}", va="center", fontsize=7, color=TEXT2)
+        for tool, colour, lab, off in series:
+            v, status = val(op, tool)
+            yi = i + off * h
+            if status == "ok":
+                ax.barh(yi, v, height=h, color=colour,
+                        label=lab if i == 0 else None)
+                ax.text(v, yi, f" {v:.0f}", va="center", fontsize=7, color=TEXT2)
+            elif status == "error":
+                ax.text(xanno, yi, f"{lab.split(' ')[0]}: did not complete "
+                        "(exceeded RAM+swap)", va="center", fontsize=7,
+                        color="#dc3c3d")
+            # status == "none": tool not run for this op (QGIS: overlays by design)
     ax.set_yticks(list(y))
     ax.set_yticklabels(present, fontsize=8)
     ax.invert_yaxis()
-    ax.set_xscale("log")
     ax.set_xlabel("compute time (s, log scale)")
-    ax.set_title("Netherlands op compute time: DuckDB vs GeoPandas "
-                 "(GeoPandas exceeds RAM+swap on the overlays)", fontsize=10.5,
+    ax.set_title("Netherlands op compute time: DuckDB vs GeoPandas vs QGIS\n"
+                 "(GeoPandas exceeds RAM+swap on the overlays; "
+                 "QGIS: buffer/hull/dissolve only)", fontsize=10,
                  loc="left")
     ax.legend(frameon=False, fontsize=9)
     ax.spines["top"].set_visible(False)
