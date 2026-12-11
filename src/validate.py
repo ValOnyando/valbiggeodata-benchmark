@@ -107,6 +107,7 @@ def compare(rows: list[dict], tol: float) -> list[dict]:
 
 
 def main() -> None:
+    """CLI: scan op outputs, compare variants, write validation.csv."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", default=str(_REPO / "outputs" / "exp_b"))
     p.add_argument("--tol", type=float, default=1e-6)

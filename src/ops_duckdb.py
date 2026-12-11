@@ -196,6 +196,7 @@ def run_op(op: str, region: str, fmt: str, inputs: list[str], out: str,
 
 
 def main() -> None:
+    """CLI: run one DuckDB operation (see module docstring)."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--op", required=True)
     p.add_argument("--region", required=True)

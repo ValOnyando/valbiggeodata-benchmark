@@ -39,6 +39,7 @@ def _metrics(con, path: str):
 
 
 def main() -> None:
+    """CLI: DuckDB in-engine cross-validation -> validation_nl.csv."""
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
     con.execute("PRAGMA threads=4")

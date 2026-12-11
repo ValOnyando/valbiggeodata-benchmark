@@ -54,12 +54,14 @@ def src_path(region: str, layer: str, fmt: str, cloud_config: str) -> Path:
 
 
 def out_path(region: str, tool: str, fmt: str, op: str) -> Path:
+    """Return the output path for one op under outputs/exp_b."""
     return (_REPO / "outputs" / "exp_b" / region / tool / fmt
             / f"{op}.{_EXT[fmt]}")
 
 
 def resolve_inputs(keys: list[str], region: str, tool: str, fmt: str,
                    cloud_config: str) -> list[str]:
+    """Resolve an op's input paths (source layer or prior op outputs)."""
     paths = []
     for k in keys:
         kind, name = k.split(":", 1)
@@ -121,6 +123,7 @@ def run_matrix(region: str, tools: list[str], fmts: list[str], *, reps: int,
 
 
 def main() -> None:
+    """CLI: run the Experiment B op matrix (see module docstring)."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--region", required=True, choices=list(convert._REGIONS))
     p.add_argument("--tools", default="duckdb,geopandas")

@@ -424,6 +424,7 @@ def fig_percore():
 
 
 def main():
+    """Generate all report figures from the result CSVs."""
     conv, read, ops = _load("convert.csv"), _load("read.csv"), _load("ops.csv")
     fig_compression(conv)
     fig_read_speed(read)
