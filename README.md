@@ -137,11 +137,13 @@ cleanly — buffer, convex hull and dissolve, with equivalent parameters — on 
 regions in GeoParquet (`--tools qgis`). The 3 pairwise overlays are out of scope
 for QGIS (no single `qgis_process` algorithm matches their semantics). QGIS agrees
 with DuckDB and GeoPandas on every output (Utrecht area match ≤ 2.5e-15; NL feature
-counts exact) and is the **slowest engine on every op** (3–9× DuckDB: per-call
-process/provider startup + single-threaded). At NL scale it hits the **same memory
-wall** — the whole-layer convex hull of 9.26 M point buffers was **OOM-killed
-(rc = −9, 11.5 GB peak)** — so two of the three engines cannot finish that job on
-11.7 GB; only DuckDB's batched, spill-to-disk execution can.
+counts exact). It is the **slowest engine on every Utrecht op** (1.8–15× DuckDB:
+per-call process/provider startup + single-threaded); at NL scale it is not
+uniformly slowest (it wins dissolve_polygon at 316 s and beats GeoPandas on
+dissolve_linebuf), but it hits the **same memory wall** — the whole-layer convex
+hull of 9.26 M point buffers was **OOM-killed (rc = −9, 11.5 GB peak)** — so two of
+the three engines cannot finish that job on 11.7 GB; only DuckDB's batched,
+spill-to-disk execution can.
 
 Full numbers, figures and analysis: **`report/FINDINGS.md`**, the 8 figures in
 **`report/figures/`**, and **`notebooks/analysis.ipynb`** (runs end-to-end from

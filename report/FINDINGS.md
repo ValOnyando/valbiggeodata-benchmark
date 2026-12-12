@@ -46,8 +46,8 @@ Python 3.12. Full provenance in `results/sysinfo_*.json`.
 
 **Data:** EPSG:4326. Feature counts (verified): Utrecht point/line/polygon
 683,349 / 74,131 / 7,788; Netherlands 9,259,036 / 1,101,626 / 156,610. **0
-invalid geometries.** NL `point.dbf` = 12 GB, `line.dbf` = 7.4 GB (both beyond
-the 2 GB Shapefile spec). Source MD5s in `results/source_checksums.csv`
+invalid geometries.** NL `point.dbf` = 12.0 GB, `line.dbf` = 7.9 GB (decimal GB;
+both beyond the 2 GB Shapefile spec). Source MD5s in `results/source_checksums.csv`
 (utrecht.zip 28b46399…, netherlands.zip a540c427…).
 
 ---
@@ -135,10 +135,11 @@ Figures: `01_compression_nl_point.png`, `02_read_speed_nl_point.png`.
 
 **DuckDB's multithreading dominates the heavy ops (overlays, big dissolves:
 2.5–3×); on trivial ops its fixed startup overhead makes GeoPandas marginally
-faster. QGIS is slowest on every op** (3–9× slower than DuckDB) — it pays a fresh
-process + full QGIS/provider initialisation on each `qgis_process` call and runs
-single-threaded. That is the realistic cost of the desktop-GIS workflow, and it is
-the right baseline to compare the programmatic engines against. Figure
+faster. QGIS is the slowest engine on every Utrecht op** (1.8× for buffer_polygon
+to 15× for convexhull_linebuf, vs DuckDB) — it pays a fresh process + full
+QGIS/provider initialisation on each `qgis_process` call and runs single-threaded.
+That is the realistic cost of the desktop-GIS workflow, and it is the right
+baseline to compare the programmatic engines against. Figure
 `03_ops_utrecht_duckdb_vs_geopandas.png`.
 
 ### 4.3 Netherlands op timings (GeoParquet, 1 rep) — the scale story
@@ -166,17 +167,21 @@ pieces**; GeoPandas must hold inputs + spatial-join intermediate + that result i
 RAM simultaneously (tens of GB) → infeasible on 11.7 GB. Figure
 `06_ops_nl_duckdb_vs_geopandas.png`.
 
-**QGIS at NL scale (8/9 of its subset completed):** consistently the slowest
-engine on the ops it ran, and it **hit the same memory wall as GeoPandas** on
-`convexhull_pointbuf` — `qgis_process` was **OOM-killed (SIGKILL, rc = −9) after
-92 minutes at 11.5 GB peak RSS**, right at the 11.7 GiB ceiling. The whole-layer
-convex hull of 9.26 M point-buffers (`native:minimumboundinggeometry`) materialises
-every vertex in memory. QGIS *did* complete the other hulls (line 979 s,
-polygon 1443 s — slow but bounded, output = 1 geometry) and all three dissolves,
-with output counts matching DuckDB/GeoPandas exactly. Recorded as an `error` row
-(rule 4). This is a clean third data point for the memory-is-binding story: two of
-three engines cannot do the big whole-layer hull in 11.7 GB; only DuckDB's batched,
-spill-to-disk execution can.
+**QGIS at NL scale (8/9 of its subset completed):** NOT uniformly the slowest here
+(unlike Utrecht) — on the few-group dissolves it is competitive and even wins:
+QGIS was **fastest on dissolve_polygon (316 s** vs DuckDB 508 / GeoPandas 352) and
+**beat GeoPandas on dissolve_linebuf (172 s** vs 185). But its whole-layer hulls are
+very slow (line 979 s, polygon 1443 s = 65–85× DuckDB's 15/17 s), and it **hit the
+same memory wall as GeoPandas** on `convexhull_pointbuf` — `qgis_process` was
+**OOM-killed (SIGKILL, rc = −9) after 92 minutes at 11.5 GB peak RSS**, right at the
+11.7 GiB ceiling. The whole-layer convex hull of 9.26 M point-buffers
+(`native:minimumboundinggeometry`) materialises every vertex in memory. Its memory
+profile explains the split: QGIS buffered the 9.26 M points with only **0.8 GB**
+(it streams features one at a time), but every whole-layer op climbed to the ceiling
+and spilled to swap. Output counts match DuckDB/GeoPandas exactly. The OOM is
+recorded as an `error` row (rule 4). This is a clean third data point for the
+memory-is-binding story: two of three engines cannot do the big whole-layer hull in
+11.7 GB; only DuckDB's batched, spill-to-disk execution can.
 
 ### 4.4 Scaling Utrecht → Netherlands (DuckDB, feature count ×13.5)
 buffer_point 1.6→29 s (~18×); dissolve_pointbuf 6.5→546 s (~84×); **clip
@@ -185,12 +190,16 @@ buffer_point 1.6→29 s (~18×); dissolve_pointbuf 6.5→546 s (~84×); **clip
 super-linearly). Figure `05_scaling_duckdb_ut_vs_nl.png`.
 
 ### 4.5 Format limits at scale
-- **Shapefile 4 GB ceiling:** the `.shp`/`.dbf` store length as a 32-bit word
-  count → ~2 GB (GDAL stretches to ~4 GB = 4,294,966,780 B). NL **buffer_point**
-  and the point-chain + overlays produce multi-GB `.shp` → **write fails** (both
-  tools). The small-output ops fit (NL buffer_line .shp 1.06 GB, buffer_polygon
+- **Shapefile 4 GB ceiling:** the `.shp`/`.dbf` address content with 32-bit offsets
+  → ~2 GB spec cap (GDAL stretches to ~4 GB = 4,294,966,780 B). NL **buffer_point**'s
+  output .shp exceeds this at the **write step** (both tools). The dependent ops
+  (point-buffer hull and dissolve) **did not fail at their own write — their input,
+  the point buffers, could not be written in the first place**, so they cannot run;
+  the three overlays are impossible for both reasons (missing input *and* multi-GB
+  output). The small-output ops fit (NL buffer_line .shp 1.06 GB, buffer_polygon
   1.17 GB, dissolves). Recorded as `error` rows. **GeoParquet has no such limit.**
-- So NL Shapefile = 6 ops OK + 6 at the 4 GB limit, for *each* tool.
+- So NL Shapefile = 6 ops OK + 6 impossible (the point-buffer chain + overlays),
+  for *each* tool.
 
 ---
 
@@ -211,9 +220,11 @@ super-linearly). Figure `05_scaling_duckdb_ut_vs_nl.png`.
    convex hull of 9.26 M buffers OOMs even at 8 GB (kept as evidence).
 4. **Programmatic engines vs desktop GIS:** adding **QGIS** (`qgis_process`) as a
    third tool shows what a GIS analyst's point-and-click workflow actually costs —
-   it is the slowest engine on every op (3–9× DuckDB, from per-call process/provider
-   startup + single-threading) and it hits the **same memory wall** (OOM-killed on
-   the 9.26 M-point whole-layer convex hull). Correctness is identical to the two
+   it is the slowest engine on every *Utrecht* op (1.8–15× DuckDB, from per-call
+   process/provider startup + single-threading). At NL scale it is not uniformly
+   slowest (it wins dissolve_polygon at 316 s and beats GeoPandas on
+   dissolve_linebuf), but it hits the **same memory wall** as GeoPandas — OOM-killed
+   on the 9.26 M-point whole-layer convex hull. Correctness is identical to the two
    programmatic engines (counts/areas match). So the cloud-native + multi-threaded
    stack isn't just faster than desktop GIS — at this scale it does jobs the desktop
    tool cannot finish at all, on the same machine.
