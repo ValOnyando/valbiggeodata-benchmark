@@ -1,15 +1,15 @@
-"""Experiment B (subset) via QGIS `qgis_process` — the desktop-GIS third tool.
+"""Experiment B (subset) via QGIS `qgis_process`, the desktop-GIS third tool.
 
 QGIS Processing is driven headless through its `qgis_process` CLI (run with
 ``QT_QPA_PLATFORM=offscreen``). Only the operations whose built-in algorithm
-matches our definitions exactly are included — **buffer, convex hull, dissolve**
-(the custom pairwise overlays clip/difference/intersection are *not* QGIS
+matches our definitions exactly are included: buffer, convex hull and dissolve
+(the custom pairwise overlays clip/difference/intersection are not QGIS
 built-ins with our semantics and are left to DuckDB/GeoPandas).
 
 Algorithm mapping (verified against `qgis_process help`):
 
 * buffer  -> ``native:buffer`` (DISTANCE, SEGMENTS=8 to match GEOS quad_segs,
-  round cap/join) — area matches DuckDB/GeoPandas to machine precision.
+  round cap/join); area matches DuckDB/GeoPandas to machine precision.
 * convex hull (whole layer) -> ``native:minimumboundinggeometry`` TYPE=3
   (``native:convexhull`` is per-feature, so it is *not* used).
 * dissolve -> ``native:dissolve`` FIELD=<key> (one multi-feature per key value).
